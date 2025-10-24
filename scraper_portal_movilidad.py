@@ -14,7 +14,6 @@ Fecha: Octubre 2025
 import time
 import logging
 import json
-import csv
 from datetime import datetime
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -241,19 +240,32 @@ class PortalMovilidadScraper:
                     var cells = row.querySelectorAll('td');
                     
                     if (cells.length >= 6) {
-                        // Extraer solo el texto principal de cada celda
-                        var placa = cells[0].innerText.split('\\n')[0].trim();
-                        var infraccion = cells[1].innerText.split('\\n')[0].trim();
-                        var estado = cells[2].innerText.split('\\n')[0].trim();
-                        var valor = cells[3].innerText.split('\\n')[0].trim();
-                        var total = cells[4].innerText.split('\\n')[0].trim();
+                        // Extraer texto completo de cada celda
+                        var placa = cells[0].innerText.trim();
+                        var infraccion = cells[1].innerText.trim();
+                        var estado = cells[2].innerText.trim();
+                        var valor = cells[3].innerText.trim();
+                        var total = cells[4].innerText.trim();
                         
-                        // Buscar fecha en infracción
+                        // Buscar fecha en el texto completo de infracción
                         var fecha = '';
-                        var fechaMatch = infraccion.match(/(lunes|martes|miércoles|jueves|viernes|sábado|domingo)\\s+\\d+\\s+de\\s+\\w+\\s+\\d{4}/);
-                        if (fechaMatch) {
-                            fecha = fechaMatch[0];
+                        // Buscar diferentes patrones de fecha
+                        var patronesFecha = [
+                            /(lunes|martes|miércoles|jueves|viernes|sábado|domingo)\\s+\\d+\\s+de\\s+\\w+\\s+\\d{4}/,
+                            /\\d{1,2}\\s+de\\s+\\w+\\s+\\d{4}/,
+                            /\\d{1,2}\\/\\d{1,2}\\/\\d{4}/
+                        ];
+                        
+                        for (var k = 0; k < patronesFecha.length; k++) {
+                            var fechaMatch = infraccion.match(patronesFecha[k]);
+                            if (fechaMatch) {
+                                fecha = fechaMatch[0];
+                                break;
+                            }
                         }
+                        
+                        // Limpiar texto de infracción (remover fecha si está al final)
+                        var infraccionLimpia = infraccion.replace(/\\n.*$/, '').trim();
                         
                         // Buscar botón de detalle
                         var boton = '';
@@ -268,12 +280,12 @@ class PortalMovilidadScraper:
                         
                         data.push({
                             fila: i + 1,
-                            placa: placa,
-                            infraccion: infraccion,
+                            placa: placa.split('\\n')[0].trim(),
+                            infraccion: infraccionLimpia,
                             fecha: fecha,
-                            estado: estado,
-                            valor: valor,
-                            total: total,
+                            estado: estado.split('\\n')[0].trim(),
+                            valor: valor.split('\\n')[0].trim(),
+                            total: total.split('\\n')[0].trim(),
                             boton: boton
                         });
                     }
@@ -295,15 +307,15 @@ class PortalMovilidadScraper:
             logger.error(f"❌ Error extrayendo datos: {e}")
             return False
     
-    def save_data_to_files(self, identification_number):
+    def save_data_to_json(self, identification_number):
         """
-        Guarda los datos extraídos en múltiples formatos
+        Guarda los datos extraídos en formato JSON
         
         Args:
             identification_number (str): Placa o documento consultado
             
         Returns:
-            tuple: (json_file, csv_file, txt_file) - Rutas de archivos generados
+            str: Ruta del archivo JSON generado
         """
         try:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -319,43 +331,11 @@ class PortalMovilidadScraper:
                 }, f, ensure_ascii=False, indent=2)
             
             logger.info(f"✅ Datos guardados en JSON: {json_filename}")
-            
-            # Guardar como CSV
-            csv_filename = f"multas_{identification_number}_{timestamp}.csv"
-            with open(csv_filename, 'w', newline='', encoding='utf-8') as f:
-                if self.multas_data:
-                    writer = csv.DictWriter(f, fieldnames=self.multas_data[0].keys())
-                    writer.writeheader()
-                    writer.writerows(self.multas_data)
-            
-            logger.info(f"✅ Datos guardados en CSV: {csv_filename}")
-            
-            # Guardar como TXT legible
-            txt_filename = f"multas_{identification_number}_{timestamp}.txt"
-            with open(txt_filename, 'w', encoding='utf-8') as f:
-                f.write(f"REPORTE DE MULTAS - PLACA: {identification_number}\n")
-                f.write(f"Fecha de extracción: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-                f.write(f"Total de multas encontradas: {len(self.multas_data)}\n")
-                f.write("="*80 + "\n\n")
-                
-                for i, multa in enumerate(self.multas_data, 1):
-                    f.write(f"MULTA #{i}:\n")
-                    f.write(f"  Placa: {multa['placa']}\n")
-                    f.write(f"  Infracción: {multa['infraccion']}\n")
-                    f.write(f"  Fecha: {multa['fecha']}\n")
-                    f.write(f"  Estado: {multa['estado']}\n")
-                    f.write(f"  Valor: {multa['valor']}\n")
-                    f.write(f"  Total: {multa['total']}\n")
-                    f.write(f"  Botón: {multa['boton']}\n")
-                    f.write("-" * 40 + "\n\n")
-            
-            logger.info(f"✅ Datos guardados en TXT: {txt_filename}")
-            
-            return json_filename, csv_filename, txt_filename
+            return json_filename
             
         except Exception as e:
             logger.error(f"❌ Error guardando datos: {e}")
-            return None, None, None
+            return None
     
     def print_summary(self, identification_number):
         """
@@ -441,8 +421,8 @@ class PortalMovilidadScraper:
                 logger.error("❌ Error extrayendo datos")
                 return False
             
-            # Guardar datos
-            json_file, csv_file, txt_file = self.save_data_to_files(identification_number)
+            # Guardar datos en JSON
+            json_file = self.save_data_to_json(identification_number)
             
             # Imprimir resumen
             self.print_summary(identification_number)
@@ -468,7 +448,7 @@ class PortalMovilidadScraper:
 def main():
     """Función principal del script"""
     # Configuración
-    IDENTIFICATION_NUMBER = "NFQ469"  # Cambiar por la placa que desees consultar
+    IDENTIFICATION_NUMBER = "HKY961"  # Cambiar por la placa que desees consultar
     HEADLESS_MODE = False  # Cambiar a True para ejecutar sin interfaz gráfica
     
     scraper = None

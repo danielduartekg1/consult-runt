@@ -27,8 +27,6 @@ wheels/
 
 # Archivos de datos generados
 multas_*.json
-multas_*.csv
-multas_*.txt
 resultado_multas_*.png
 
 # Logs
