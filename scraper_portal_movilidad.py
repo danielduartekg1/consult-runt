@@ -227,11 +227,12 @@ class PortalMovilidadScraper:
         try:
             logger.info("📊 Extrayendo datos de multas...")
             
-            # Usar JavaScript para extraer datos de forma precisa
+            # Usar JavaScript para extraer datos de forma precisa, manejando columnas ocultas
             table_data = self.driver.execute_script("""
                 var table = document.querySelector('table');
                 if (!table) return [];
                 
+                // Obtener todas las filas de datos (excluyendo header)
                 var rows = table.querySelectorAll('tbody tr, tr:not(:first-child)');
                 var data = [];
                 
@@ -239,55 +240,76 @@ class PortalMovilidadScraper:
                     var row = rows[i];
                     var cells = row.querySelectorAll('td');
                     
-                    if (cells.length >= 6) {
-                        // Extraer texto completo de cada celda
-                        var placa = cells[0].innerText.trim();
-                        var infraccion = cells[1].innerText.trim();
-                        var estado = cells[2].innerText.trim();
-                        var valor = cells[3].innerText.trim();
-                        var total = cells[4].innerText.trim();
-                        
-                        // Buscar fecha en el texto completo de infracción
+                    // Verificar que tenga al menos las columnas principales
+                    if (cells.length >= 5) {
+                        // Extraer datos de cada columna específica
+                        var placa = '';
+                        var infraccion = '';
                         var fecha = '';
-                        // Buscar diferentes patrones de fecha
-                        var patronesFecha = [
-                            /(lunes|martes|miércoles|jueves|viernes|sábado|domingo)\\s+\\d+\\s+de\\s+\\w+\\s+\\d{4}/,
-                            /\\d{1,2}\\s+de\\s+\\w+\\s+\\d{4}/,
-                            /\\d{1,2}\\/\\d{1,2}\\/\\d{4}/
-                        ];
+                        var estado = '';
+                        var valor = '';
+                        var total = '';
                         
-                        for (var k = 0; k < patronesFecha.length; k++) {
-                            var fechaMatch = infraccion.match(patronesFecha[k]);
-                            if (fechaMatch) {
-                                fecha = fechaMatch[0];
-                                break;
+                        // Columna 0: Placa o documento
+                        if (cells[0]) {
+                            placa = cells[0].innerText.trim().split('\\n')[0];
+                        }
+                        
+                        // Columna 1: Infracción (puede contener fecha)
+                        if (cells[1]) {
+                            infraccion = cells[1].innerText.trim();
+                            
+                            // Buscar fecha en el texto de infracción
+                            var patronesFecha = [
+                                /(lunes|martes|miércoles|jueves|viernes|sábado|domingo)\\s+\\d+\\s+de\\s+\\w+\\s+\\d{4}/,
+                                /\\d{1,2}\\s+de\\s+\\w+\\s+\\d{4}/,
+                                /\\d{1,2}\\/\\d{1,2}\\/\\d{4}/
+                            ];
+                            
+                            for (var k = 0; k < patronesFecha.length; k++) {
+                                var fechaMatch = infraccion.match(patronesFecha[k]);
+                                if (fechaMatch) {
+                                    fecha = fechaMatch[0];
+                                    break;
+                                }
+                            }
+                            
+                            // Limpiar infracción (remover fecha y saltos de línea)
+                            infraccion = infraccion.replace(/\\n.*$/, '').trim();
+                        }
+                        
+                        // Columna 2: Estado
+                        if (cells[2]) {
+                            estado = cells[2].innerText.trim().split('\\n')[0];
+                        }
+                        
+                        // Columna 3: Valor multa
+                        if (cells[3]) {
+                            valor = cells[3].innerText.trim().split('\\n')[0];
+                        }
+                        
+                        // Columna 4: Total a pagar
+                        if (cells[4]) {
+                            total = cells[4].innerText.trim().split('\\n')[0];
+                            
+                            // Si el total está vacío o es "Valor multa", usar el valor de la multa
+                            if (!total || total === 'Valor multa' || total === 'Descuento amnistía') {
+                                total = valor; // Usar el valor de la multa como total
                             }
                         }
                         
-                        // Limpiar texto de infracción (remover fecha si está al final)
-                        var infraccionLimpia = infraccion.replace(/\\n.*$/, '').trim();
-                        
-                        // Buscar botón de detalle
-                        var boton = '';
-                        var buttons = row.querySelectorAll('button');
-                        for (var j = 0; j < buttons.length; j++) {
-                            var btnText = buttons[j].innerText.trim();
-                            if (btnText.includes('Detalle') || btnText.includes('Ver')) {
-                                boton = btnText;
-                                break;
-                            }
+                        // Solo agregar si tenemos datos válidos
+                        if (placa && infraccion) {
+                            data.push({
+                                fila: i + 1,
+                                placa: placa,
+                                infraccion: infraccion,
+                                fecha: fecha,
+                                estado: estado,
+                                valor: valor,
+                                total: total
+                            });
                         }
-                        
-                        data.push({
-                            fila: i + 1,
-                            placa: placa.split('\\n')[0].trim(),
-                            infraccion: infraccionLimpia,
-                            fecha: fecha,
-                            estado: estado.split('\\n')[0].trim(),
-                            valor: valor.split('\\n')[0].trim(),
-                            total: total.split('\\n')[0].trim(),
-                            boton: boton
-                        });
                     }
                 }
                 
@@ -382,7 +404,6 @@ class PortalMovilidadScraper:
                     print(f"   Estado: {multa['estado']}")
                     print(f"   Valor: {multa['valor']}")
                     print(f"   Total: {multa['total']}")
-                    print(f"   Botón: {multa['boton']}")
             
             print("\n" + "="*80)
             
@@ -448,7 +469,7 @@ class PortalMovilidadScraper:
 def main():
     """Función principal del script"""
     # Configuración
-    IDENTIFICATION_NUMBER = "HKY961"  # Cambiar por la placa que desees consultar
+    IDENTIFICATION_NUMBER = "NFQ469"  # Cambiar por la placa que desees consultar
     HEADLESS_MODE = False  # Cambiar a True para ejecutar sin interfaz gráfica
     
     scraper = None
