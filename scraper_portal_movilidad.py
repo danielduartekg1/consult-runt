@@ -470,7 +470,7 @@ def main():
     """Función principal del script"""
     # Configuración
     IDENTIFICATION_NUMBER = "NFQ469"  # Cambiar por la placa que desees consultar
-    HEADLESS_MODE = False  # Cambiar a True para ejecutar sin interfaz gráfica
+    HEADLESS_MODE = True  # Cambiar a True para ejecutar sin interfaz gráfica
     
     scraper = None
     
