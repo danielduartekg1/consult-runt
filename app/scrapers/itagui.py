@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-SCRAPER PORTAL DE CONSULTA ESTADO DE CUENTA - BARRANQUILLA
-==========================================================
+SCRAPER PORTAL DE TRÁNSITO ITAGÜÍ
+==================================
 
-Script principal para consultar infracciones de tránsito en el Portal de 
-Consulta Estado de Cuenta de la Alcaldía de Barranquilla.
-Extrae automáticamente información de infracciones por placa o cédula.
+Script optimizado para consultar infracciones y multas de tránsito en el 
+Portal de Tránsito de Itagüí. Optimizado para respuesta rápida (< 30 seg).
 
 Autor: Benjamin Montes
 Fecha: Enero 2025
@@ -31,20 +30,21 @@ from selenium.webdriver.chrome.service import Service
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-class PortalBarranquillaScraper:
-    def __init__(self, headless=False):
+class PortalItaguiScraper:
+    def __init__(self, headless=False, tipo_consulta='multas'):
         """
-        Inicializa el scraper del Portal de Barranquilla
+        Inicializa el scraper del Portal de Itagüí
         
         Args:
             headless (bool): Si ejecutar el navegador en modo headless
+            tipo_consulta (str): Tipo de consulta ('multas', 'infracciones', 'estado_vehiculo', etc.)
         """
-        self.url = "https://portal.barranquilla.gov.co:8181/ConsultaEstadoCuenta/#/"
+        self.url = "https://comp.transitoitagui.gov.co/portal/qits/menuPrincipalPortal?execution=e2s1"
         self.driver = None
         self.wait = None
         self.headless = headless
-        self.infracciones_data = []
-        self.consulta_tipo = None  # 'placa' o 'cedula'
+        self.multas_data = []
+        self.tipo_consulta = tipo_consulta
         
     def setup_driver(self):
         """Configura el driver de Chrome con opciones optimizadas"""
@@ -59,7 +59,7 @@ class PortalBarranquillaScraper:
             chrome_options.add_argument("--disable-gpu")
             chrome_options.add_argument("--window-size=1920,1080")
             chrome_options.add_argument("--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-            chrome_options.add_argument("--ignore-certificate-errors")  # Para el puerto 8181 con certificado
+            chrome_options.add_argument("--ignore-certificate-errors")
             
             chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
             chrome_options.add_experimental_option('useAutomationExtension', False)
@@ -71,18 +71,15 @@ class PortalBarranquillaScraper:
                 
                 # Si el path contiene THIRD_PARTY o NOTICES, buscar el ejecutable real
                 if 'THIRD_PARTY' in driver_path or 'NOTICES' in driver_path or not os.access(driver_path, os.X_OK):
-                    # Buscar el ejecutable real en el directorio
                     driver_dir = os.path.dirname(driver_path)
                     if os.path.exists(driver_dir):
                         for file in os.listdir(driver_dir):
                             file_path = os.path.join(driver_dir, file)
-                            # Buscar archivo que sea ejecutable y se llame chromedriver
                             if (file.startswith('chromedriver') or file == 'chromedriver') and os.access(file_path, os.X_OK):
                                 driver_path = file_path
                                 logger.info(f"✅ ChromeDriver encontrado: {driver_path}")
                                 break
                 
-                # Verificar que el path sea válido y ejecutable
                 if not os.path.exists(driver_path) or not os.access(driver_path, os.X_OK):
                     raise Exception(f"ChromeDriver no es ejecutable: {driver_path}")
                 
@@ -91,12 +88,12 @@ class PortalBarranquillaScraper:
             except Exception as e:
                 logger.warning(f"⚠️ Error con webdriver-manager: {e}")
                 logger.info("🔄 Intentando con ChromeDriver del sistema...")
-                # Fallback: usar ChromeDriver del sistema
                 try:
                     self.driver = webdriver.Chrome(options=chrome_options)
                 except Exception as e2:
                     logger.error(f"❌ Error con ChromeDriver del sistema: {e2}")
                     raise
+            
             self.driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             
             # Timeout reducido para respuesta rápida (API < 30 seg)
@@ -110,95 +107,132 @@ class PortalBarranquillaScraper:
     
     def wait_for_page_ready(self, timeout=5):
         """
-        Espera optimizada a que la página esté lista (sin esperar AngularJS completo)
+        Espera optimizada a que la página esté lista
         Usa polling rápido para detectar elementos clave
         """
         try:
             logger.info("⏳ Verificando que la página esté lista...")
             
-            # Espera rápida con polling cada 0.5 segundos
             start_time = time.time()
             while time.time() - start_time < timeout:
                 try:
-                    # Verificar elementos clave de la página
                     page_ready = self.driver.execute_script("""
                         return document.readyState === 'complete' &&
-                               (document.querySelector('input[type="text"]') !== null ||
-                                document.querySelector('button') !== null ||
-                                document.body.innerText.includes('Consulta Estado de Cuenta') ||
-                                document.body.innerText.includes('Placa') ||
-                                document.body.innerText.includes('Cédula'));
+                               (document.querySelector('a') !== null ||
+                                document.body.innerText.length > 100);
                     """)
                     
                     if page_ready:
                         logger.info("✅ Página lista")
                         return True
                     
-                    time.sleep(0.5)  # Polling rápido
+                    time.sleep(0.5)
                 except:
                     time.sleep(0.5)
             
             logger.warning("⚠️ Timeout esperando página, continuando...")
-            return True  # Continuar de todas formas
-            
-        except Exception as e:
-            logger.warning(f"⚠️ Error verificando página: {e}")
-            return True  # Continuar de todas formas
-    
-    def select_tab(self, tipo='placa'):
-        """
-        Selecciona la pestaña de búsqueda (Placa o Cédula)
-        
-        Args:
-            tipo (str): 'placa' o 'cedula'
-        """
-        try:
-            logger.info(f"🔧 Seleccionando pestaña: {tipo}")
-            self.consulta_tipo = tipo
-            
-            # Buscar las pestañas
-            tab_selectors = [
-                f"//*[contains(text(), '{tipo.capitalize()}')]",
-                f"//*[contains(text(), '{tipo.upper()}')]",
-                f"//*[contains(@class, 'tab') and contains(text(), '{tipo}')]",
-                f"//button[contains(text(), '{tipo.capitalize()}')]",
-                f"//a[contains(text(), '{tipo.capitalize()}')]"
-            ]
-            
-            tab_found = False
-            for selector in tab_selectors:
-                try:
-                    if selector.startswith("//"):
-                        tab = self.driver.find_element(By.XPATH, selector)
-                    else:
-                        tab = self.driver.find_element(By.CSS_SELECTOR, selector)
-                    
-                    if tab.is_displayed():
-                        # Hacer clic con JavaScript para evitar problemas de interactividad
-                        self.driver.execute_script("arguments[0].click();", tab)
-                        time.sleep(0.5)  # Reducido de 2 a 0.5 segundos
-                        logger.info(f"✅ Pestaña {tipo} seleccionada")
-                        tab_found = True
-                        break
-                except NoSuchElementException:
-                    continue
-            
-            if not tab_found:
-                logger.warning("⚠️ No se encontró la pestaña, continuando...")
-            
             return True
             
         except Exception as e:
-            logger.error(f"❌ Error seleccionando pestaña: {e}")
+            logger.warning(f"⚠️ Error verificando página: {e}")
+            return True
+    
+    def navigate_to_consulta(self, tipo_consulta='estado_vehiculo'):
+        """
+        Navega a la opción de consulta específica
+        
+        Args:
+            tipo_consulta (str): Tipo de consulta a realizar
+        """
+        try:
+            logger.info(f"🔧 Navegando a consulta: {tipo_consulta}")
+            
+            # Mapeo de tipos de consulta a textos de enlaces
+            consulta_map = {
+                'multas': 'Consultar y pagar sus multas',
+                'infracciones': 'Consultar infracciones',
+                'estado_vehiculo': 'Consultar estado del vehículo',
+                'fotodeteccion': 'Consultar notificaciones fotodetección y otras',
+                'licencias': 'Consultar licencias de conducción',
+                'accidentes': 'Consulta accidentes y comparendos'
+            }
+            
+            texto_buscar = consulta_map.get(tipo_consulta, 'Consultar estado del vehículo')
+            
+            # Primero esperar a que la página esté lista
+            time.sleep(1)
+            
+            # Buscar el enlace de consulta con múltiples estrategias
+            link_selectors = [
+                f"//a[contains(text(), '{texto_buscar}')]",
+                f"//*[contains(text(), '{texto_buscar}')]",
+                f"//li[contains(., '{texto_buscar}')]//a",
+                f"//div[contains(., '{texto_buscar}')]//a",
+                "//a[contains(@href, 'estado')]",
+                "//a[contains(@href, 'vehiculo')]"
+            ]
+            
+            link_found = False
+            for selector in link_selectors:
+                try:
+                    if selector.startswith("//"):
+                        links = self.driver.find_elements(By.XPATH, selector)
+                    else:
+                        links = self.driver.find_elements(By.CSS_SELECTOR, selector)
+                    
+                    for link in links:
+                        try:
+                            link_text = link.text.strip()
+                            if link.is_displayed() and (texto_buscar.lower() in link_text.lower() or len(link_text) > 0):
+                                # Hacer clic con JavaScript
+                                self.driver.execute_script("arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});", link)
+                                time.sleep(0.3)
+                                self.driver.execute_script("arguments[0].click();", link)
+                                time.sleep(1.5)  # Esperar navegación a la nueva página
+                                logger.info(f"✅ Navegado a: {texto_buscar}")
+                                link_found = True
+                                break
+                        except:
+                            continue
+                    
+                    if link_found:
+                        break
+                except:
+                    continue
+            
+            if not link_found:
+                logger.warning("⚠️ No se encontró el enlace de consulta, intentando búsqueda alternativa...")
+                # Intentar buscar cualquier enlace que contenga palabras clave
+                try:
+                    all_links = self.driver.find_elements(By.TAG_NAME, "a")
+                    for link in all_links:
+                        link_text = link.text.strip().lower()
+                        if 'estado' in link_text and 'vehiculo' in link_text:
+                            self.driver.execute_script("arguments[0].click();", link)
+                            time.sleep(1.5)
+                            logger.info("✅ Navegado usando búsqueda alternativa")
+                            link_found = True
+                            break
+                except:
+                    pass
+            
+            # Esperar a que la nueva página cargue
+            if link_found:
+                self.wait_for_page_ready(timeout=5)
+            
+            return link_found
+            
+        except Exception as e:
+            logger.error(f"❌ Error navegando a consulta: {e}")
             return False
     
     def perform_search(self, identification_number, tipo='placa'):
         """
-        Realiza la búsqueda de infracciones por placa o cédula
+        Realiza la búsqueda de estado del vehículo
         
         Args:
-            identification_number (str): Placa o número de cédula a consultar
-            tipo (str): 'placa' o 'cedula'
+            identification_number (str): Placa del vehículo a consultar
+            tipo (str): 'placa' (siempre placa para estado de vehículo)
             
         Returns:
             bool: True si la búsqueda fue exitosa
@@ -206,19 +240,38 @@ class PortalBarranquillaScraper:
         try:
             logger.info(f"🔍 Realizando búsqueda para: {identification_number} (tipo: {tipo})")
             
-            # Seleccionar la pestaña correspondiente
-            self.select_tab(tipo)
-            time.sleep(0.5)  # Reducido de 2 a 0.5 segundos
+            # Esperar a que la página de consulta cargue completamente
+            logger.info("⏳ Esperando a que la página de consulta cargue...")
+            self.wait_for_page_ready(timeout=5)
+            time.sleep(1)
             
-            # Buscar campo de entrada
+            # Verificar que estamos en la página correcta buscando el campo de placa
+            campo_placa_encontrado = False
+            intentos = 0
+            while not campo_placa_encontrado and intentos < 5:
+                try:
+                    # Buscar el label "Placa" o el campo de entrada
+                    placa_label = self.driver.find_elements(By.XPATH, "//*[contains(text(), 'Placa')]")
+                    if placa_label:
+                        logger.info("✅ Página de consulta de estado del vehículo cargada")
+                        campo_placa_encontrado = True
+                        break
+                    time.sleep(0.5)
+                    intentos += 1
+                except:
+                    time.sleep(0.5)
+                    intentos += 1
+            
+            # Buscar campo de entrada de placa (después de navegar a "Consultar estado del vehículo")
+            logger.info("🔍 Buscando campo de entrada de placa...")
+            
             input_selectors = [
                 "input[type='text']",
+                "input[type='number']",
+                "input[name*='placa']",
+                "input[id*='placa']",
                 "input[placeholder*='Placa']",
-                "input[placeholder*='Cédula']",
-                "input[ng-model]",
                 "input.form-control",
-                "#placa",
-                "#cedula",
                 "input"
             ]
             
@@ -227,28 +280,61 @@ class PortalBarranquillaScraper:
                 try:
                     elements = self.driver.find_elements(By.CSS_SELECTOR, selector)
                     for elem in elements:
-                        if elem.is_displayed() and elem.is_enabled():
-                            search_input = elem
-                            break
+                        # Verificar que el campo esté cerca del label "Placa"
+                        try:
+                            # Buscar el label "Placa" y verificar que el input esté relacionado
+                            parent = elem.find_element(By.XPATH, "./..")
+                            parent_text = parent.text.lower()
+                            if elem.is_displayed() and elem.is_enabled() and ('placa' in parent_text or elem.get_attribute('name') or elem.get_attribute('id')):
+                                search_input = elem
+                                logger.info(f"✅ Campo de placa encontrado usando selector: {selector}")
+                                break
+                        except:
+                            if elem.is_displayed() and elem.is_enabled():
+                                search_input = elem
+                                logger.info(f"✅ Campo encontrado usando selector: {selector}")
+                                break
                     if search_input:
                         break
                 except:
                     continue
             
             if not search_input:
-                # Intentar con JavaScript
+                # Intentar con JavaScript buscando cerca del label "Placa"
                 search_input = self.driver.execute_script("""
-                    var inputs = document.querySelectorAll('input[type="text"]');
-                    for (var i = 0; i < inputs.length; i++) {
-                        if (inputs[i].offsetParent !== null) {
-                            return inputs[i];
+                    // Buscar el label "Placa"
+                    var labels = document.querySelectorAll('label, span, div');
+                    var placaLabel = null;
+                    for (var i = 0; i < labels.length; i++) {
+                        if (labels[i].innerText && labels[i].innerText.toLowerCase().includes('placa')) {
+                            placaLabel = labels[i];
+                            break;
+                        }
+                    }
+                    
+                    // Buscar input cerca del label
+                    if (placaLabel) {
+                        var parent = placaLabel.parentElement;
+                        var inputs = parent.querySelectorAll('input[type="text"], input[type="number"], input');
+                        if (inputs.length > 0) {
+                            return inputs[0];
+                        }
+                    }
+                    
+                    // Fallback: buscar cualquier input visible
+                    var allInputs = document.querySelectorAll('input[type="text"], input[type="number"], input');
+                    for (var i = 0; i < allInputs.length; i++) {
+                        if (allInputs[i].offsetParent !== null && !allInputs[i].readOnly && !allInputs[i].disabled) {
+                            return allInputs[i];
                         }
                     }
                     return null;
                 """)
             
             if not search_input:
-                raise Exception("No se encontró el campo de búsqueda")
+                raise Exception("No se encontró el campo de búsqueda de placa")
+            
+            logger.info("✅ Campo de placa encontrado")
             
             # Forzar interactuabilidad del campo
             self.driver.execute_script("""
@@ -264,11 +350,11 @@ class PortalBarranquillaScraper:
                 element.scrollIntoView({behavior: 'smooth', block: 'center'});
             """, search_input)
             
-            time.sleep(1)
+            time.sleep(0.3)
             
             # Limpiar campo y escribir valor
             search_input.clear()
-            time.sleep(0.5)
+            time.sleep(0.3)
             
             # Escribir valor con JavaScript
             self.driver.execute_script("""
@@ -281,17 +367,19 @@ class PortalBarranquillaScraper:
             """, search_input, identification_number)
             
             logger.info(f"✅ Valor ingresado: {identification_number}")
-            time.sleep(1)
+            time.sleep(0.3)
             
             # Buscar y hacer clic en botón de consulta
             button_selectors = [
                 "button[type='submit']",
-                "button:contains('CONSULTAR')",
+                "input[type='submit']",
                 "button:contains('Consultar')",
+                "button:contains('Buscar')",
                 "button.btn-primary",
                 "button.btn",
-                "//button[contains(text(), 'CONSULTAR')]",
-                "//button[contains(text(), 'Consultar')]"
+                "//button[contains(text(), 'Consultar')]",
+                "//button[contains(text(), 'Buscar')]",
+                "//input[@type='submit']"
             ]
             
             search_button = None
@@ -303,9 +391,11 @@ class PortalBarranquillaScraper:
                         buttons = self.driver.find_elements(By.CSS_SELECTOR, selector)
                     
                     for btn in buttons:
-                        if btn.is_displayed() and ('consultar' in btn.text.lower() or 'consult' in btn.text.lower()):
-                            search_button = btn
-                            break
+                        if btn.is_displayed() and btn.is_enabled():
+                            btn_text = btn.text.lower() if hasattr(btn, 'text') else ''
+                            if 'consultar' in btn_text or 'buscar' in btn_text or not btn_text:
+                                search_button = btn
+                                break
                     
                     if search_button:
                         break
@@ -330,9 +420,7 @@ class PortalBarranquillaScraper:
                     element.style.pointerEvents = 'auto';
                 """, search_button)
                 
-                time.sleep(0.3)  # Reducido de 1 a 0.3 segundos
-                
-                # Hacer clic con JavaScript
+                time.sleep(0.3)
                 self.driver.execute_script("arguments[0].click();", search_button)
                 logger.info("✅ Búsqueda iniciada")
             else:
@@ -342,26 +430,23 @@ class PortalBarranquillaScraper:
             
             # Espera optimizada para resultados con polling rápido
             logger.info("⏳ Esperando resultados...")
-            max_wait = 8  # Máximo 8 segundos para resultados
+            max_wait = 8
             start_time = time.time()
             
             while time.time() - start_time < max_wait:
-                # Verificar si hay alerta o tabla de resultados
                 has_result = self.driver.execute_script("""
-                    // Verificar si hay snackbar/alerta
-                    var snackbars = document.querySelectorAll('.mat-mdc-snack-bar-label, .mdc-snackbar__label, [class*="snackbar"]');
-                    if (snackbars.length > 0) {
-                        for (var i = 0; i < snackbars.length; i++) {
-                            if (snackbars[i].innerText.trim().length > 0) {
-                                return true;
-                            }
-                        }
+                    // Verificar si hay tabla de resultados
+                    var tables = document.querySelectorAll('table tbody tr, table tr');
+                    if (tables.length > 1) {  // Más de 1 porque puede tener header
+                        return true;
                     }
                     
-                    // Verificar si hay tabla de resultados
-                    var tables = document.querySelectorAll('table tbody tr');
-                    if (tables.length > 0) {
-                        return true;
+                    // Verificar si hay mensajes de error o sin resultados
+                    var mensajes = document.querySelectorAll('[class*="mensaje"], [class*="alert"], [class*="info"]');
+                    for (var i = 0; i < mensajes.length; i++) {
+                        if (mensajes[i].innerText.trim().length > 0) {
+                            return true;
+                        }
                     }
                     
                     return false;
@@ -371,7 +456,7 @@ class PortalBarranquillaScraper:
                     logger.info("✅ Resultados detectados")
                     break
                 
-                time.sleep(0.5)  # Polling cada 0.5 segundos
+                time.sleep(0.5)
             
             return True
             
@@ -379,79 +464,48 @@ class PortalBarranquillaScraper:
             logger.error(f"❌ Error en búsqueda: {e}")
             return False
     
-    def extract_infracciones_data(self):
+    def extract_multas_data(self):
         """
-        Extrae los datos de infracciones de la tabla de resultados
+        Extrae los datos de multas/infracciones de la tabla de resultados
         
         Returns:
             bool: True si la extracción fue exitosa
         """
         try:
-            logger.info("📊 Extrayendo datos de infracciones...")
+            logger.info("📊 Extrayendo datos de multas/infracciones...")
             
-            # Verificar inmediatamente si hay alertas de "no hay infracciones"
-            # Sin esperas innecesarias - polling rápido ya se hizo en perform_search
+            # Verificar primero si hay mensaje de "sin resultados"
             alert_info = self.driver.execute_script("""
                 var alertData = {
                     tiene_alertas: false,
                     mensaje: '',
-                    tipo: '',
-                    elemento_encontrado: null
+                    tipo: ''
                 };
                 
-                // Buscar mensajes de snackbar/alertas de Angular Material (más específico)
-                var selectors = [
-                    '.mat-mdc-snack-bar-label',
-                    '.mdc-snackbar__label',
-                    '.mat-snack-bar-label',
-                    '[class*="snackbar"]',
-                    'simple-snack-bar .mat-mdc-snack-bar-label',
-                    '.cdk-overlay-container .mat-mdc-snack-bar-label'
-                ];
-                
-                for (var s = 0; s < selectors.length; s++) {
-                    var snackbars = document.querySelectorAll(selectors[s]);
-                    for (var i = 0; i < snackbars.length; i++) {
-                        var elem = snackbars[i];
-                        var text = elem.innerText.trim();
-                        if (text && (text.toLowerCase().includes('no tiene infracciones') || 
-                            text.toLowerCase().includes('no se encontró') ||
-                            text.toLowerCase().includes('sin infracciones') ||
-                            text.toLowerCase().includes('no tiene infracciones electronicas'))) {
-                            alertData.tiene_alertas = true;
-                            alertData.mensaje = text;
-                            alertData.tipo = 'snackbar';
-                            alertData.elemento_encontrado = selectors[s];
-                            break;
-                        }
-                    }
-                    if (alertData.tiene_alertas) break;
-                }
-                
-                // Buscar en divs con mensajes de error o información
-                if (!alertData.tiene_alertas) {
-                    var mensajes = document.querySelectorAll('[class*="mensaje"], [class*="alert"], [class*="info"], [class*="error"], [class*="warning"]');
-                    for (var i = 0; i < mensajes.length; i++) {
-                        var text = mensajes[i].innerText.trim();
-                        if (text && (text.toLowerCase().includes('no tiene infracciones') || 
-                            text.toLowerCase().includes('no se encontró') ||
-                            text.toLowerCase().includes('sin infracciones'))) {
-                            alertData.tiene_alertas = true;
-                            alertData.mensaje = text;
-                            alertData.tipo = 'mensaje';
-                            break;
-                        }
+                // Buscar mensajes de error o información (específico para Itagüí)
+                var mensajes = document.querySelectorAll('[class*="mensaje"], [class*="alert"], [class*="info"], [class*="error"], [class*="warning"], [class*="alert-info"]');
+                for (var i = 0; i < mensajes.length; i++) {
+                    var text = mensajes[i].innerText.trim();
+                    if (text && (text.toLowerCase().includes('no existe información') || 
+                        text.toLowerCase().includes('no existe información asociada') ||
+                        text.toLowerCase().includes('no tiene') || 
+                        text.toLowerCase().includes('no se encontró') ||
+                        text.toLowerCase().includes('sin resultados') ||
+                        text.toLowerCase().includes('no existen'))) {
+                        alertData.tiene_alertas = true;
+                        alertData.mensaje = text;
+                        alertData.tipo = 'mensaje';
+                        break;
                     }
                 }
                 
-                // Buscar en todo el DOM con XPath-like search
+                // Buscar específicamente el mensaje de Itagüí: "No existe información asociada al criterio de búsqueda ingresado"
                 if (!alertData.tiene_alertas) {
                     var allElements = document.querySelectorAll('*');
                     for (var i = 0; i < allElements.length; i++) {
                         var elem = allElements[i];
                         var text = elem.innerText.trim();
-                        if (text && (text.toLowerCase() === 'no tiene infracciones electronicas' ||
-                            text.toLowerCase().includes('no se encontró información del vehículo'))) {
+                        if (text && text.toLowerCase().includes('no existe información asociada al criterio de búsqueda')) {
                             alertData.tiene_alertas = true;
                             alertData.mensaje = text;
                             alertData.tipo = 'elemento_dom';
@@ -460,13 +514,14 @@ class PortalBarranquillaScraper:
                     }
                 }
                 
-                // Buscar en el texto del body como último recurso
+                // Buscar en el texto del body
                 if (!alertData.tiene_alertas) {
                     var bodyText = document.body.innerText;
-                    if (bodyText.toLowerCase().includes('no tiene infracciones electronicas') ||
-                        bodyText.toLowerCase().includes('no se encontró información del vehículo')) {
+                    if (bodyText.toLowerCase().includes('no existe información asociada') ||
+                        bodyText.toLowerCase().includes('no tiene multas') ||
+                        bodyText.toLowerCase().includes('no se encontró información')) {
                         alertData.tiene_alertas = true;
-                        alertData.mensaje = 'No tiene infracciones electronicas';
+                        alertData.mensaje = 'No existe información asociada al criterio de búsqueda ingresado';
                         alertData.tipo = 'body_text';
                     }
                 }
@@ -474,17 +529,16 @@ class PortalBarranquillaScraper:
                 return alertData;
             """)
             
-            # Si hay alerta de "no hay infracciones", dejar array vacío (consistente con otros scrapers)
+            # Si hay alerta de "no hay resultados", dejar array vacío (consistente con otros scrapers)
             if alert_info.get('tiene_alertas'):
-                mensaje = alert_info.get('mensaje', 'No tiene infracciones electronicas')
-                logger.info(f"ℹ️ Sin infracciones detectado: {mensaje}")
-                # Dejar el array vacío cuando no hay infracciones (consistente con otros scrapers)
-                self.infracciones_data = []
+                mensaje = alert_info.get('mensaje', 'No se encontraron resultados')
+                logger.info(f"ℹ️ Sin resultados detectado: {mensaje}")
+                # Dejar el array vacío cuando no hay resultados (consistente con otros scrapers)
+                self.multas_data = []
                 return True
             
-            # Usar JavaScript para extraer datos de forma precisa
+            # Extraer datos de tabla
             table_data = self.driver.execute_script("""
-                // Buscar tabla de resultados
                 var tables = document.querySelectorAll('table');
                 var data = [];
                 
@@ -497,10 +551,10 @@ class PortalBarranquillaScraper:
                         var cells = row.querySelectorAll('td, th');
                         
                         if (cells.length >= 3) {
-                            var infraccion = {
+                            var multa = {
                                 fila: i + 1,
                                 placa: '',
-                                cedula: '',
+                                documento: '',
                                 infraccion: '',
                                 fecha: '',
                                 estado: '',
@@ -517,30 +571,29 @@ class PortalBarranquillaScraper:
                                 
                                 // Detectar tipo de dato por contenido
                                 if (cellLower.includes('placa') || /^[A-Z]{3}[0-9]{3}$/i.test(cellText)) {
-                                    infraccion.placa = cellText;
-                                } else if (cellLower.includes('cédula') || cellLower.includes('cedula') || /^[0-9]{7,10}$/.test(cellText)) {
-                                    infraccion.cedula = cellText;
+                                    multa.placa = cellText;
+                                } else if (cellLower.includes('documento') || cellLower.includes('cédula') || /^[0-9]{7,10}$/.test(cellText)) {
+                                    multa.documento = cellText;
                                 } else if (cellLower.includes('fecha') || /\\d{1,2}[\\/\\-]\\d{1,2}[\\/\\-]\\d{2,4}/.test(cellText)) {
-                                    infraccion.fecha = cellText;
+                                    multa.fecha = cellText;
                                 } else if (cellLower.includes('pendiente') || cellLower.includes('pagado') || cellLower.includes('cancelado')) {
-                                    infraccion.estado = cellText;
+                                    multa.estado = cellText;
                                 } else if (cellLower.includes('cop') || cellLower.includes('$') || /[0-9]{1,3}(\\.[0-9]{3})*/.test(cellText)) {
-                                    if (!infraccion.valor) {
-                                        infraccion.valor = cellText;
+                                    if (!multa.valor) {
+                                        multa.valor = cellText;
                                     } else {
-                                        infraccion.total = cellText;
+                                        multa.total = cellText;
                                     }
-                                } else if (cellText.length > 10) {
-                                    infraccion.infraccion = cellText;
+                                } else if (cellText.length > 10 && !multa.infraccion) {
+                                    multa.infraccion = cellText;
                                 }
                                 
-                                // Guardar todos los datos de la celda
-                                infraccion.detalles['columna_' + j] = cellText;
+                                multa.detalles['columna_' + j] = cellText;
                             }
                             
                             // Solo agregar si tiene datos válidos
-                            if (infraccion.placa || infraccion.cedula || infraccion.infraccion) {
-                                data.push(infraccion);
+                            if (multa.placa || multa.documento || multa.infraccion || multa.fecha) {
+                                data.push(multa);
                             }
                         }
                     }
@@ -548,65 +601,52 @@ class PortalBarranquillaScraper:
                     if (data.length > 0) break;
                 }
                 
-                // Si no hay tabla, buscar en divs o listas
-                if (data.length === 0) {
-                    var containers = document.querySelectorAll('.resultado, .infraccion, [class*="result"], [class*="infraccion"]');
-                    for (var c = 0; c < containers.length; c++) {
-                        var container = containers[c];
-                        var text = container.innerText;
-                        if (text.length > 50) {
-                            data.push({
-                                fila: c + 1,
-                                contenido: text,
-                                html: container.innerHTML
-                            });
-                        }
-                    }
-                }
-                
                 return data;
             """)
             
-            self.infracciones_data = table_data
+            self.multas_data = table_data
             
-            # Si no se encontraron datos en tablas, verificar si hay mensaje de "sin infracciones"
-            if len(self.infracciones_data) == 0:
-                # Buscar mensajes de "no hay infracciones" en la página (búsqueda rápida)
+            # Si no se encontraron datos, verificar mensajes específicos de Itagüí
+            if len(self.multas_data) == 0:
                 try:
-                    # Búsqueda optimizada con múltiples selectores
-                    selectors = [
-                        (By.XPATH, "//*[contains(text(), 'No tiene infracciones')]"),
-                        (By.XPATH, "//*[contains(text(), 'no se encontró información')]"),
-                        (By.CSS_SELECTOR, ".mat-mdc-snack-bar-label"),
-                        (By.CSS_SELECTOR, ".mdc-snackbar__label")
-                    ]
+                    # Buscar el mensaje específico de Itagüí
+                    mensajes = self.driver.find_elements(By.XPATH, 
+                        "//*[contains(text(), 'No existe información asociada') or " +
+                        "contains(text(), 'no existe información') or " +
+                        "contains(text(), 'No tiene') or " +
+                        "contains(text(), 'no se encontró') or " +
+                        "contains(text(), 'sin resultados')]")
                     
-                    for by, selector in selectors:
+                    if mensajes:
+                        mensaje_texto = mensajes[0].text.strip()
+                        logger.info(f"ℹ️ Sin resultados detectado: {mensaje_texto}")
+                        # Dejar el array vacío cuando no hay resultados (consistente con otros scrapers)
+                        self.multas_data = []
+                    else:
+                        # Buscar en elementos con clase de alerta
                         try:
-                            elementos = self.driver.find_elements(by, selector)
-                            for elem in elementos:
+                            alert_elements = self.driver.find_elements(By.CSS_SELECTOR, 
+                                "[class*='alert'], [class*='mensaje'], [class*='info']")
+                            for elem in alert_elements:
                                 texto = elem.text.strip()
-                                if texto and ('no tiene infracciones' in texto.lower() or 
-                                            'no se encontró' in texto.lower()):
-                                    logger.info(f"ℹ️ Sin infracciones detectado: {texto}")
-                                    # Dejar el array vacío (consistente con otros scrapers)
-                                    self.infracciones_data = []
+                                if 'no existe información' in texto.lower() or 'no existe información asociada' in texto.lower():
+                                    logger.info(f"ℹ️ Sin resultados detectado: {texto}")
+                                    # Dejar el array vacío cuando no hay resultados (consistente con otros scrapers)
+                                    self.multas_data = []
                                     break
-                            if len(self.infracciones_data) == 0:
-                                break
                         except:
-                            continue
-                except:
+                            pass
+                except Exception as e:
+                    logger.warning(f"⚠️ Error buscando mensajes: {e}")
                     pass
             
-            if len(self.infracciones_data) == 0:
-                logger.info("ℹ️ No se encontraron infracciones")
+            if len(self.multas_data) == 0:
+                logger.info("ℹ️ No se encontraron resultados")
             else:
-                logger.info(f"✅ Extracción completada: {len(self.infracciones_data)} infracciones encontradas")
+                logger.info(f"✅ Extracción completada: {len(self.multas_data)} registros encontrados")
                 
-                # Mostrar resumen de datos extraídos
-                for i, infraccion in enumerate(self.infracciones_data, 1):
-                    logger.info(f"✅ Infracción {i}: {infraccion.get('placa', infraccion.get('cedula', 'N/A'))} - {infraccion.get('infraccion', infraccion.get('contenido', 'N/A')[:30])}...")
+                for i, multa in enumerate(self.multas_data, 1):
+                    logger.info(f"✅ Registro {i}: {multa.get('placa', multa.get('documento', 'N/A'))} - {multa.get('infraccion', multa.get('fecha', 'N/A')[:30])}...")
             
             return True
             
@@ -619,7 +659,7 @@ class PortalBarranquillaScraper:
         Guarda los datos extraídos en formato JSON
         
         Args:
-            identification_number (str): Placa o cédula consultada
+            identification_number (str): Placa o documento consultado
             
         Returns:
             str: Ruta del archivo JSON generado
@@ -627,16 +667,15 @@ class PortalBarranquillaScraper:
         try:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             
-            # Guardar como JSON
-            json_filename = f"multas_barranquilla_{identification_number}_{timestamp}.json"
+            json_filename = f"multas_itagui_{identification_number}_{timestamp}.json"
             with open(json_filename, 'w', encoding='utf-8') as f:
                 json.dump({
                     'fecha_extraccion': datetime.now().isoformat(),
-                    'portal': 'Barranquilla - Consulta Estado de Cuenta',
-                    'tipo_consulta': self.consulta_tipo,
+                    'portal': 'Itagüí - Portal de Tránsito',
+                    'tipo_consulta': self.tipo_consulta,
                     'identificacion_consultada': identification_number,
-                    'total_registros': len(self.infracciones_data),
-                    'registros': self.infracciones_data
+                    'total_registros': len(self.multas_data),
+                    'registros': self.multas_data
                 }, f, ensure_ascii=False, indent=2)
             
             logger.info(f"✅ Datos guardados en JSON: {json_filename}")
@@ -651,30 +690,29 @@ class PortalBarranquillaScraper:
         Imprime un resumen detallado de los datos extraídos
         
         Args:
-            identification_number (str): Placa o cédula consultada
+            identification_number (str): Placa o documento consultado
         """
         try:
             print("\n" + "="*80)
-            print(f"📊 RESUMEN DE INFRACCIONES - BARRANQUILLA")
-            print(f"🔍 Consulta: {identification_number} ({self.consulta_tipo})")
+            print(f"📊 RESUMEN DE CONSULTA - ITAGÜÍ")
+            print(f"🔍 Consulta: {identification_number} ({self.tipo_consulta})")
             print("="*80)
             print(f"📅 Fecha de extracción: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-            print(f"🔢 Total de infracciones encontradas: {len(self.infracciones_data)}")
+            print(f"🔢 Total de registros encontrados: {len(self.multas_data)}")
             
             # Si no hay registros, mostrar mensaje
-            if len(self.infracciones_data) == 0:
+            if len(self.multas_data) == 0:
                 print(f"\nℹ️ RESULTADO DE LA CONSULTA:")
-                print(f"   No tiene infracciones electronicas")
+                print(f"   No existe información asociada al criterio de búsqueda ingresado")
                 print("\n" + "="*80)
                 return
             
-            if self.infracciones_data:
+            if self.multas_data:
                 total_pagar = 0
-                infracciones_pendientes = 0
+                registros_pendientes = 0
                 
-                for infraccion in self.infracciones_data:
-                    # Extraer números del total a pagar
-                    valor_texto = str(infraccion.get('total', infraccion.get('valor', '')))
+                for multa in self.multas_data:
+                    valor_texto = str(multa.get('total', multa.get('valor', '')))
                     if valor_texto and valor_texto != 'No aplica':
                         valor_limpio = re.sub(r'[^\d]', '', valor_texto)
                         try:
@@ -683,33 +721,31 @@ class PortalBarranquillaScraper:
                         except:
                             pass
                     
-                    estado = str(infraccion.get('estado', '')).lower()
+                    estado = str(multa.get('estado', '')).lower()
                     if 'pendiente' in estado:
-                        infracciones_pendientes += 1
+                        registros_pendientes += 1
                 
                 print(f"💰 Total a pagar: COP {total_pagar:,}")
-                print(f"📋 Infracciones pendientes: {infracciones_pendientes}")
-                print("\n📋 DETALLE DE INFRACCIONES:")
+                print(f"📋 Registros pendientes: {registros_pendientes}")
+                print("\n📋 DETALLE DE REGISTROS:")
                 print("-" * 80)
                 
-                for i, infraccion in enumerate(self.infracciones_data, 1):
-                    print(f"\n🚗 INFRACCIÓN #{i}:")
-                    if infraccion.get('placa'):
-                        print(f"   Placa: {infraccion['placa']}")
-                    if infraccion.get('cedula'):
-                        print(f"   Cédula: {infraccion['cedula']}")
-                    if infraccion.get('infraccion'):
-                        print(f"   Infracción: {infraccion['infraccion'][:50]}...")
-                    if infraccion.get('fecha'):
-                        print(f"   Fecha: {infraccion['fecha']}")
-                    if infraccion.get('estado'):
-                        print(f"   Estado: {infraccion['estado']}")
-                    if infraccion.get('valor'):
-                        print(f"   Valor: {infraccion['valor']}")
-                    if infraccion.get('total'):
-                        print(f"   Total: {infraccion['total']}")
-                    if infraccion.get('contenido'):
-                        print(f"   Contenido: {infraccion['contenido'][:100]}...")
+                for i, multa in enumerate(self.multas_data, 1):
+                    print(f"\n🚗 REGISTRO #{i}:")
+                    if multa.get('placa'):
+                        print(f"   Placa: {multa['placa']}")
+                    if multa.get('documento'):
+                        print(f"   Documento: {multa['documento']}")
+                    if multa.get('infraccion'):
+                        print(f"   Infracción: {multa['infraccion'][:50]}...")
+                    if multa.get('fecha'):
+                        print(f"   Fecha: {multa['fecha']}")
+                    if multa.get('estado'):
+                        print(f"   Estado: {multa['estado']}")
+                    if multa.get('valor'):
+                        print(f"   Valor: {multa['valor']}")
+                    if multa.get('total'):
+                        print(f"   Total: {multa['total']}")
             
             print("\n" + "="*80)
             
@@ -721,8 +757,8 @@ class PortalBarranquillaScraper:
         Ejecuta el proceso completo de scraping
         
         Args:
-            identification_number (str): Placa o cédula a consultar
-            tipo (str): 'placa' o 'cedula'
+            identification_number (str): Placa o documento a consultar
+            tipo (str): 'placa' o 'documento'
             
         Returns:
             bool: True si el proceso fue exitoso
@@ -730,22 +766,29 @@ class PortalBarranquillaScraper:
         try:
             logger.info(f"🚀 Iniciando scraping para: {identification_number} (tipo: {tipo})")
             
-            # Navegar a la página
+            # Navegar a la página principal
             self.driver.get(self.url)
             logger.info(f"🌐 Navegando a: {self.url}")
             
-            # Espera optimizada para página lista
+            # Esperar a que la página esté lista
             self.wait_for_page_ready(timeout=5)
             
-            # Realizar búsqueda
+            # Navegar a la opción de consulta (primero debe ir a "Consultar estado del vehículo")
+            if not self.navigate_to_consulta(self.tipo_consulta):
+                logger.error("❌ Error navegando a la opción de consulta")
+                return False
+            
+            # Esperar un momento para que la página cargue completamente
+            time.sleep(1)
+            
+            # Realizar búsqueda (ahora el campo de placa debería estar visible)
             if not self.perform_search(identification_number, tipo):
                 logger.error("❌ Error en la búsqueda")
                 return False
             
-            # Extraer datos de infracciones
-            if not self.extract_infracciones_data():
+            # Extraer datos
+            if not self.extract_multas_data():
                 logger.warning("⚠️ No se encontraron datos o error extrayendo")
-                # Continuar de todas formas para guardar lo que haya
             
             # Guardar datos en JSON
             json_file = self.save_data_to_json(identification_number)
@@ -753,10 +796,9 @@ class PortalBarranquillaScraper:
             # Imprimir resumen
             self.print_summary(identification_number)
             
-            # Capturar screenshot final (solo si está habilitado, puede ser lento)
-            # En producción/API, considerar deshabilitar screenshots para mayor velocidad
+            # Capturar screenshot final (opcional)
             try:
-                screenshot_path = f"resultado_barranquilla_{identification_number}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+                screenshot_path = f"resultado_itagui_{identification_number}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
                 self.driver.save_screenshot(screenshot_path)
                 logger.info(f"📸 Screenshot guardado: {screenshot_path}")
             except Exception as e:
@@ -777,37 +819,34 @@ class PortalBarranquillaScraper:
 
 def main():
     """Función principal del script"""
-    # Importar configuración
+    # Importar configuración general
     try:
-        import config_barranquilla as config
+        from app.config.settings import SCRAPER_HEADLESS
         
-        # Usar configuración del archivo
-        if config.TIPO_CONSULTA == "placa":
-            IDENTIFICATION_NUMBER = config.PLACA_CONSULTAR
-        else:
-            IDENTIFICATION_NUMBER = config.CEDULA_CONSULTAR
+        IDENTIFICATION_NUMBER = "ABC123"  # Valor por defecto para ejecución standalone
+        TIPO_CONSULTA = "placa"  # Valor por defecto
+        TIPO_SERVICIO = "estado_vehiculo"  # Valor por defecto
+        HEADLESS_MODE = SCRAPER_HEADLESS
         
-        TIPO_CONSULTA = config.TIPO_CONSULTA
-        HEADLESS_MODE = config.MODO_HEADLESS
-        
-        logger.info(f"📋 Configuración cargada desde config_barranquilla.py")
+        logger.info(f"📋 Configuración cargada desde settings.py")
         logger.info(f"   - Tipo: {TIPO_CONSULTA}")
         logger.info(f"   - Consulta: {IDENTIFICATION_NUMBER}")
+        logger.info(f"   - Servicio: {TIPO_SERVICIO}")
         logger.info(f"   - Headless: {HEADLESS_MODE}")
         
     except ImportError:
-        # Fallback a valores por defecto si no existe el archivo de configuración
-        logger.warning("⚠️ No se encontró config_barranquilla.py, usando valores por defecto")
+        logger.warning("⚠️ No se encontró config_itagui.py, usando valores por defecto")
         IDENTIFICATION_NUMBER = "ABC123"
         TIPO_CONSULTA = "placa"
+        TIPO_SERVICIO = "multas"
         HEADLESS_MODE = False
     
     scraper = None
     
     try:
-        logger.info("🚀 Iniciando Portal de Barranquilla Scraper...")
+        logger.info("🚀 Iniciando Portal de Itagüí Scraper...")
         
-        scraper = PortalBarranquillaScraper(headless=HEADLESS_MODE)
+        scraper = PortalItaguiScraper(headless=HEADLESS_MODE, tipo_consulta=TIPO_SERVICIO)
         scraper.setup_driver()
         
         # Ejecutar scraping
@@ -821,7 +860,6 @@ def main():
         
     finally:
         if scraper:
-            # En modo API, cerrar inmediatamente. Solo esperar en modo debug
             if not HEADLESS_MODE and logger.level == logging.DEBUG:
                 logger.info("⏳ Esperando 5 segundos antes de cerrar el navegador...")
                 time.sleep(5)

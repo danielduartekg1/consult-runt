@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-SCRAPER PORTAL DE MOVILIDAD ENVIGADO
-====================================
+SCRAPER PORTAL SIMIT - FEDERACIÓN COLOMBIANA DE MUNICIPIOS
+===========================================================
 
-Script optimizado para consultar multas y acuerdos de pago en el Portal de 
-Movilidad de Envigado. Optimizado para respuesta rápida (< 30 seg).
+Script optimizado para consultar comparendos, multas y acuerdos de pago en el 
+Portal SIMIT. Optimizado para respuesta rápida (< 30 seg).
 
 Autor: Benjamin Montes
 Fecha: Enero 2025
@@ -30,15 +30,15 @@ from selenium.webdriver.chrome.service import Service
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-class PortalEnvigadoScraper:
+class PortalSimitScraper:
     def __init__(self, headless=False):
         """
-        Inicializa el scraper del Portal de Envigado
+        Inicializa el scraper del Portal SIMIT
         
         Args:
             headless (bool): Si ejecutar el navegador en modo headless
         """
-        self.url = "https://movilidad.envigado.gov.co/portal-servicios/#/public"
+        self.url = "https://www.fcm.org.co/simit/#/home-public"
         self.driver = None
         self.wait = None
         self.headless = headless
@@ -186,7 +186,7 @@ class PortalEnvigadoScraper:
     
     def perform_search(self, identification_number):
         """
-        Realiza la búsqueda de multas/acuerdos de pago
+        Realiza la búsqueda de comparendos/multas
         
         Args:
             identification_number (str): Placa o número de identificación a consultar
@@ -201,7 +201,7 @@ class PortalEnvigadoScraper:
             self.wait_for_angular_to_load(timeout=8)
             time.sleep(1)
             
-            # Buscar campo de entrada (placeholder: "Ingrese número de identificación o número de placa")
+            # Buscar campo de entrada (placeholder: "Número de identificación o placa del vehículo")
             logger.info("🔍 Buscando campo de entrada...")
             
             input_selectors = [
@@ -362,22 +362,18 @@ class PortalEnvigadoScraper:
             while time.time() - start_time < max_wait:
                 has_result = self.driver.execute_script("""
                     // Verificar si hay tabla de resultados
-                    var tables = document.querySelectorAll('table tbody tr, table tr');
-                    if (tables.length > 1) {
-                        return true;
+                    var table = document.querySelector('#multaTable, table');
+                    if (table) {
+                        var rows = table.querySelectorAll('tbody tr, tr.page-row');
+                        if (rows.length > 0) {
+                            return true;
+                        }
                     }
                     
-                    // Verificar si hay mensaje de "no presenta multas"
+                    // Verificar si hay mensaje de "no tienes comparendos"
                     var bodyText = document.body.innerText;
-                    if (bodyText.includes('no presenta ninguna multa') ||
-                        bodyText.includes('no presenta') ||
-                        bodyText.includes('acuerdos de pago vigentes')) {
-                        return true;
-                    }
-                    
-                    // Verificar si hay elementos de resultado
-                    var resultados = document.querySelectorAll('[class*="resultado"], [class*="multa"], [class*="acuerdo"]');
-                    if (resultados.length > 0) {
+                    if (bodyText.includes('No tienes comparendos ni multas registradas en Simit') ||
+                        bodyText.includes('no tienes comparendos')) {
                         return true;
                     }
                     
@@ -401,15 +397,16 @@ class PortalEnvigadoScraper:
     
     def extract_multas_data(self):
         """
-        Extrae los datos de multas/acuerdos de pago
+        Extrae los datos de comparendos/multas de la tabla de resultados
+        Basado en la estructura del scraper de Medellín
         
         Returns:
             bool: True si la extracción fue exitosa
         """
         try:
-            logger.info("📊 Extrayendo datos de multas/acuerdos...")
+            logger.info("📊 Extrayendo datos de comparendos/multas...")
             
-            # Verificar primero si hay mensaje de "no presenta multas"
+            # Verificar primero si hay mensaje de "no tienes comparendos"
             alert_info = self.driver.execute_script("""
                 var alertData = {
                     tiene_alertas: false,
@@ -417,116 +414,126 @@ class PortalEnvigadoScraper:
                     tipo: ''
                 };
                 
-                // Buscar el mensaje específico de Envigado en elementos específicos (no en todo el body)
+                // Buscar el mensaje específico de SIMIT
+                var bodyText = document.body.innerText;
+                if (bodyText.includes('No tienes comparendos ni multas registradas en Simit') ||
+                    bodyText.includes('no tienes comparendos ni multas registradas')) {
+                    alertData.tiene_alertas = true;
+                    alertData.mensaje = 'No tienes comparendos ni multas registradas en Simit';
+                    alertData.tipo = 'body_text';
+                }
+                
+                // Buscar en elementos específicos
                 var elementos = document.querySelectorAll('p, div, span, h1, h2, h3, h4, h5, h6');
                 for (var i = 0; i < elementos.length; i++) {
                     var elem = elementos[i];
                     var text = elem.innerText.trim();
-                    
-                    // Buscar el mensaje exacto sin incluir todo el contenido del body
-                    if (text && text.includes('no presenta ninguna multa o acuerdos de pago vigentes')) {
-                        // Extraer solo la parte relevante del mensaje
-                        var mensajeCompleto = 'En este momento no presenta ninguna multa o acuerdos de pago vigentes en la Secretaría de Movilidad de Envigado.';
-                        
-                        // Verificar que el elemento no sea demasiado grande (para evitar capturar todo el body)
-                        var childCount = elem.children.length;
-                        var textLength = text.length;
-                        
-                        // Si el texto es razonablemente corto o contiene el mensaje específico
-                        if (textLength < 500 || text.includes(mensajeCompleto)) {
-                            alertData.tiene_alertas = true;
-                            alertData.mensaje = mensajeCompleto;  // Usar mensaje limpio
-                            alertData.tipo = 'elemento_dom';
-                            break;
-                        }
-                    }
-                }
-                
-                // Si no se encontró en elementos específicos, buscar en el body pero extraer solo el mensaje
-                if (!alertData.tiene_alertas) {
-                    var bodyText = document.body.innerText;
-                    if (bodyText.includes('no presenta ninguna multa o acuerdos de pago vigentes')) {
+                    if (text && text.includes('No tienes comparendos ni multas registradas en Simit')) {
                         alertData.tiene_alertas = true;
-                        alertData.mensaje = 'En este momento no presenta ninguna multa o acuerdos de pago vigentes en la Secretaría de Movilidad de Envigado.';
-                        alertData.tipo = 'body_text';
+                        alertData.mensaje = 'No tienes comparendos ni multas registradas en Simit';
+                        alertData.tipo = 'elemento_dom';
+                        break;
                     }
                 }
                 
                 return alertData;
             """)
             
-            # Si hay alerta de "no hay multas", dejar el array vacío (como en Itagüí)
+            # Si hay alerta de "no hay comparendos", dejar array vacío
             if alert_info.get('tiene_alertas'):
-                mensaje = alert_info.get('mensaje', 'En este momento no presenta ninguna multa o acuerdos de pago vigentes en la Secretaría de Movilidad de Envigado.')
-                logger.info(f"ℹ️ Sin multas detectado: {mensaje}")
-                # Dejar el array vacío cuando no hay multas (consistente con Itagüí)
+                mensaje = alert_info.get('mensaje', 'No tienes comparendos ni multas registradas en Simit')
+                logger.info(f"ℹ️ Sin comparendos/multas detectado: {mensaje}")
                 self.multas_data = []
                 return True
             
-            # Extraer datos de tabla
+            # Extraer datos de la tabla usando la estructura específica de SIMIT
             table_data = self.driver.execute_script("""
-                var tables = document.querySelectorAll('table');
+                var table = document.querySelector('#multaTable, table');
+                if (!table) return [];
+                
+                // Obtener todas las filas de datos (excluyendo header)
+                var rows = table.querySelectorAll('tbody tr, tr.page-row');
                 var data = [];
                 
-                for (var t = 0; t < tables.length; t++) {
-                    var table = tables[t];
-                    var rows = table.querySelectorAll('tbody tr, tr:not(:first-child)');
+                for (var i = 0; i < rows.length; i++) {
+                    var row = rows[i];
+                    var cells = row.querySelectorAll('td');
                     
-                    for (var i = 0; i < rows.length; i++) {
-                        var row = rows[i];
-                        var cells = row.querySelectorAll('td, th');
+                    // Verificar que tenga al menos las columnas principales (SIMIT tiene 9 columnas)
+                    if (cells.length >= 8) {
+                        // Estructura simplificada similar a Medellín
+                        var registro = {
+                            fila: i + 1,
+                            placa: '',
+                            infraccion: '',
+                            fecha: '',
+                            estado: '',
+                            valor: '',
+                            total: ''
+                        };
                         
-                        if (cells.length >= 3) {
-                            var multa = {
-                                fila: i + 1,
-                                placa: '',
-                                documento: '',
-                                multa: '',
-                                acuerdo_pago: '',
-                                fecha: '',
-                                estado: '',
-                                valor: '',
-                                total: '',
-                                detalles: {}
-                            };
+                        // Columna 2: Placa
+                        if (cells[2]) {
+                            registro.placa = cells[2].innerText.trim();
+                        }
+                        
+                        // Columna 4: Infracción (simplificada - solo código y tipo)
+                        if (cells[4]) {
+                            var infraccionText = cells[4].innerText.trim();
+                            // Extraer código de infracción (C29, D02, etc.)
+                            var codigoMatch = infraccionText.match(/([A-Z]\\d{2})/);
+                            var codigo = codigoMatch ? codigoMatch[1] : '';
                             
-                            // Extraer datos de cada columna
-                            for (var j = 0; j < cells.length; j++) {
-                                var cellText = cells[j].innerText.trim();
-                                var cellLower = cellText.toLowerCase();
-                                
-                                // Detectar tipo de dato por contenido
-                                if (cellLower.includes('placa') || /^[A-Z]{3}[0-9]{3}$/i.test(cellText)) {
-                                    multa.placa = cellText;
-                                } else if (cellLower.includes('documento') || cellLower.includes('identificación') || /^[0-9]{7,10}$/.test(cellText)) {
-                                    multa.documento = cellText;
-                                } else if (cellLower.includes('fecha') || /\\d{1,2}[\\/\\-]\\d{1,2}[\\/\\-]\\d{2,4}/.test(cellText)) {
-                                    multa.fecha = cellText;
-                                } else if (cellLower.includes('pendiente') || cellLower.includes('pagado') || cellLower.includes('vigente')) {
-                                    multa.estado = cellText;
-                                } else if (cellLower.includes('acuerdo') || cellLower.includes('cuota')) {
-                                    multa.acuerdo_pago = cellText;
-                                } else if (cellLower.includes('cop') || cellLower.includes('$') || /[0-9]{1,3}(\\.[0-9]{3})*/.test(cellText)) {
-                                    if (!multa.valor) {
-                                        multa.valor = cellText;
-                                    } else {
-                                        multa.total = cellText;
-                                    }
-                                } else if (cellText.length > 10 && !multa.multa) {
-                                    multa.multa = cellText;
-                                }
-                                
-                                multa.detalles['columna_' + j] = cellText;
+                            // Extraer tipo de infracción (Fotodetección, etc.)
+                            var tipoInfraccion = '';
+                            if (infraccionText.toLowerCase().includes('fotodetección')) {
+                                tipoInfraccion = 'Fotodetección';
                             }
                             
-                            // Solo agregar si tiene datos válidos
-                            if (multa.placa || multa.documento || multa.multa || multa.acuerdo_pago || multa.fecha) {
-                                data.push(multa);
+                            // Construir infracción simplificada: "C29 Fotodetección" o solo "C29"
+                            registro.infraccion = codigo + (tipoInfraccion ? ' ' + tipoInfraccion : '');
+                            if (!registro.infraccion) {
+                                registro.infraccion = infraccionText.split('\\n')[0].trim();
                             }
                         }
+                        
+                        // Columna 0: Fecha (imposición o resolución)
+                        if (cells[0]) {
+                            var tipoText = cells[0].innerText.trim();
+                            var fechaMatch = tipoText.match(/Fecha (imposición|resolución):\\s*(\\d{1,2}\\/\\d{1,2}\\/\\d{4})/);
+                            if (fechaMatch) {
+                                registro.fecha = fechaMatch[2];
+                            }
+                        }
+                        
+                        // Si no hay fecha en columna 0, usar notificación
+                        if (!registro.fecha && cells[1]) {
+                            var notificacion = cells[1].innerText.trim();
+                            if (notificacion && notificacion !== 'No aplica') {
+                                registro.fecha = notificacion;
+                            }
+                        }
+                        
+                        // Columna 5: Estado (simplificado - solo el primer texto)
+                        if (cells[5]) {
+                            registro.estado = cells[5].innerText.trim().split('\\n')[0];
+                        }
+                        
+                        // Columna 6: Valor
+                        if (cells[6]) {
+                            registro.valor = cells[6].innerText.trim().split('\\n')[0];
+                        }
+                        
+                        // Columna 7: Total a pagar (usar como "total")
+                        if (cells[7]) {
+                            registro.total = cells[7].innerText.trim().split('\\n')[0];
+                        }
+                        
+                        // Solo agregar si tenemos datos válidos
+                        if (registro.placa && registro.infraccion) {
+                            data.push(registro);
+                        }
                     }
-                    
-                    if (data.length > 0) break;
                 }
                 
                 return data;
@@ -534,26 +541,25 @@ class PortalEnvigadoScraper:
             
             self.multas_data = table_data
             
-            # Si no se encontraron datos, verificar mensajes (pero dejar array vacío)
+            # Si no se encontraron datos, verificar mensajes
             if len(self.multas_data) == 0:
                 try:
                     mensajes = self.driver.find_elements(By.XPATH, 
-                        "//*[contains(text(), 'no presenta ninguna multa o acuerdos de pago vigentes')]")
+                        "//*[contains(text(), 'No tienes comparendos ni multas registradas en Simit')]")
                     
                     if mensajes:
-                        logger.info("ℹ️ Sin multas detectado: No presenta ninguna multa o acuerdos de pago vigentes")
-                        # Dejar el array vacío (consistente con otros scrapers)
+                        logger.info("ℹ️ Sin comparendos/multas detectado")
                         self.multas_data = []
                 except:
                     pass
             
             if len(self.multas_data) == 0:
-                logger.info("ℹ️ No se encontraron multas o acuerdos de pago")
+                logger.info("ℹ️ No se encontraron comparendos ni multas")
             else:
                 logger.info(f"✅ Extracción completada: {len(self.multas_data)} registros encontrados")
                 
-                for i, multa in enumerate(self.multas_data, 1):
-                    logger.info(f"✅ Registro {i}: {multa.get('placa', multa.get('documento', 'N/A'))} - {multa.get('multa', multa.get('acuerdo_pago', 'N/A')[:30])}...")
+                for i, registro in enumerate(self.multas_data, 1):
+                    logger.info(f"✅ Registro {i}: {registro.get('placa', 'N/A')} - {registro.get('infraccion', 'N/A')[:30]}... - {registro.get('valor', 'N/A')}")
             
             return True
             
@@ -564,6 +570,7 @@ class PortalEnvigadoScraper:
     def save_data_to_json(self, identification_number):
         """
         Guarda los datos extraídos en formato JSON
+        Estructura estandarizada igual que otros scrapers
         
         Args:
             identification_number (str): Placa o documento consultado
@@ -574,11 +581,11 @@ class PortalEnvigadoScraper:
         try:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             
-            json_filename = f"multas_envigado_{identification_number}_{timestamp}.json"
+            json_filename = f"multas_simit_{identification_number}_{timestamp}.json"
             with open(json_filename, 'w', encoding='utf-8') as f:
                 json.dump({
                     'fecha_extraccion': datetime.now().isoformat(),
-                    'portal': 'Envigado - Portal de Movilidad',
+                    'portal': 'SIMIT - Federación Colombiana de Municipios',
                     'identificacion_consultada': identification_number,
                     'total_registros': len(self.multas_data),
                     'registros': self.multas_data
@@ -600,7 +607,7 @@ class PortalEnvigadoScraper:
         """
         try:
             print("\n" + "="*80)
-            print(f"📊 RESUMEN DE CONSULTA - ENVIGADO")
+            print(f"📊 RESUMEN DE CONSULTA - SIMIT")
             print(f"🔍 Consulta: {identification_number}")
             print("="*80)
             print(f"📅 Fecha de extracción: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
@@ -609,7 +616,7 @@ class PortalEnvigadoScraper:
             # Si no hay registros, mostrar mensaje
             if len(self.multas_data) == 0:
                 print(f"\nℹ️ RESULTADO DE LA CONSULTA:")
-                print(f"   En este momento no presenta ninguna multa o acuerdos de pago vigentes en la Secretaría de Movilidad de Envigado.")
+                print(f"   No tienes comparendos ni multas registradas en Simit")
                 print("\n" + "="*80)
                 return
             
@@ -617,18 +624,18 @@ class PortalEnvigadoScraper:
                 total_pagar = 0
                 registros_pendientes = 0
                 
-                for multa in self.multas_data:
-                    valor_texto = str(multa.get('total', multa.get('valor', '')))
+                for registro in self.multas_data:
+                    valor_texto = str(registro.get('total', registro.get('valor', '')))
                     if valor_texto and valor_texto != 'No aplica':
-                        valor_limpio = re.sub(r'[^\d]', '', valor_texto)
+                        valor_limpio = re.sub(r'[^\d]', '', valor_texto.replace('$', '').replace('.', '').replace(' ', ''))
                         try:
                             if valor_limpio:
                                 total_pagar += int(valor_limpio)
                         except:
                             pass
                     
-                    estado = str(multa.get('estado', '')).lower()
-                    if 'pendiente' in estado or 'vigente' in estado:
+                    estado = str(registro.get('estado', '')).lower()
+                    if 'pendiente' in estado:
                         registros_pendientes += 1
                 
                 print(f"💰 Total a pagar: COP {total_pagar:,}")
@@ -636,24 +643,20 @@ class PortalEnvigadoScraper:
                 print("\n📋 DETALLE DE REGISTROS:")
                 print("-" * 80)
                 
-                for i, multa in enumerate(self.multas_data, 1):
+                for i, registro in enumerate(self.multas_data, 1):
                     print(f"\n🚗 REGISTRO #{i}:")
-                    if multa.get('placa'):
-                        print(f"   Placa: {multa['placa']}")
-                    if multa.get('documento'):
-                        print(f"   Documento: {multa['documento']}")
-                    if multa.get('multa'):
-                        print(f"   Multa: {multa['multa'][:50]}...")
-                    if multa.get('acuerdo_pago'):
-                        print(f"   Acuerdo de pago: {multa['acuerdo_pago']}")
-                    if multa.get('fecha'):
-                        print(f"   Fecha: {multa['fecha']}")
-                    if multa.get('estado'):
-                        print(f"   Estado: {multa['estado']}")
-                    if multa.get('valor'):
-                        print(f"   Valor: {multa['valor']}")
-                    if multa.get('total'):
-                        print(f"   Total: {multa['total']}")
+                    if registro.get('placa'):
+                        print(f"   Placa: {registro['placa']}")
+                    if registro.get('infraccion'):
+                        print(f"   Infracción: {registro['infraccion'][:50]}...")
+                    if registro.get('fecha'):
+                        print(f"   Fecha: {registro['fecha']}")
+                    if registro.get('estado'):
+                        print(f"   Estado: {registro['estado']}")
+                    if registro.get('valor'):
+                        print(f"   Valor: {registro['valor']}")
+                    if registro.get('total'):
+                        print(f"   Total: {registro['total']}")
             
             print("\n" + "="*80)
             
@@ -697,7 +700,7 @@ class PortalEnvigadoScraper:
             
             # Capturar screenshot final (opcional)
             try:
-                screenshot_path = f"resultado_envigado_{identification_number}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+                screenshot_path = f"resultado_simit_{identification_number}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
                 self.driver.save_screenshot(screenshot_path)
                 logger.info(f"📸 Screenshot guardado: {screenshot_path}")
             except Exception as e:
@@ -718,29 +721,28 @@ class PortalEnvigadoScraper:
 
 def main():
     """Función principal del script"""
-    # Importar configuración
+    # Importar configuración general
     try:
-        import config_envigado as config
+        from app.config.settings import SCRAPER_HEADLESS
         
-        IDENTIFICATION_NUMBER = config.PLACA_CONSULTAR if config.TIPO_CONSULTA == "placa" else config.DOCUMENTO_CONSULTAR
-        HEADLESS_MODE = config.MODO_HEADLESS
+        IDENTIFICATION_NUMBER = "HKY961"  # Valor por defecto para ejecución standalone
+        HEADLESS_MODE = SCRAPER_HEADLESS
         
-        logger.info(f"📋 Configuración cargada desde config_envigado.py")
-        logger.info(f"   - Tipo: {config.TIPO_CONSULTA}")
+        logger.info(f"📋 Configuración cargada desde settings.py")
         logger.info(f"   - Consulta: {IDENTIFICATION_NUMBER}")
         logger.info(f"   - Headless: {HEADLESS_MODE}")
         
     except ImportError:
-        logger.warning("⚠️ No se encontró config_envigado.py, usando valores por defecto")
-        IDENTIFICATION_NUMBER = "ABC123"
+        logger.warning("⚠️ No se encontró settings.py, usando valores por defecto")
+        IDENTIFICATION_NUMBER = "HKY961"
         HEADLESS_MODE = False
     
     scraper = None
     
     try:
-        logger.info("🚀 Iniciando Portal de Envigado Scraper...")
+        logger.info("🚀 Iniciando Portal SIMIT Scraper...")
         
-        scraper = PortalEnvigadoScraper(headless=HEADLESS_MODE)
+        scraper = PortalSimitScraper(headless=HEADLESS_MODE)
         scraper.setup_driver()
         
         # Ejecutar scraping

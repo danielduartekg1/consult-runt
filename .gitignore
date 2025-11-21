@@ -1,9 +1,4 @@
-# Entorno virtual
-venv/
-env/
-ENV/
-
-# Archivos de Python
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -25,47 +20,31 @@ wheels/
 .installed.cfg
 *.egg
 
-# Archivos de datos generados
-multas_*.json
-resultado_multas_*.png
+# Virtual Environment
+venv/
+ENV/
+env/
 
-# Logs
-*.log
-scraper.log
-
-# Screenshots temporales
-*.png
-*.jpg
-*.jpeg
-
-# Archivos temporales
-archivos_temporales/
-temp/
-tmp/
-
-# Archivos del sistema
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
-
-# IDEs
+# IDE
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 
-# Archivos de configuración local
-config_local.py
-.env
-.env.local
+# Logs
+*.log
 
-# Archivos de prueba
-test_*.py
-*_test.py
-test/
-tests/
+# Screenshots y JSON generados
+*.png
+*.json
+multas_*.json
+infracciones_*.json
+resultado_*.png
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ChromeDriver cache
+.wdm/

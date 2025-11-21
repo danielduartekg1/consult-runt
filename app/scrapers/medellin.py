@@ -342,18 +342,32 @@ class PortalMovilidadScraper:
             
             # Usar JavaScript para extraer datos de forma precisa, manejando columnas ocultas
             table_data = self.driver.execute_script("""
-                var table = document.querySelector('table');
+                var table = document.querySelector('table#misMultasDos, table');
                 if (!table) return [];
                 
-                // Obtener todas las filas de datos (excluyendo header)
-                var rows = table.querySelectorAll('tbody tr, tr:not(:first-child)');
+                // Obtener SOLO las filas del tbody (excluir thead y tfoot)
+                var tbody = table.querySelector('tbody');
+                if (!tbody) return [];
+                
+                var rows = tbody.querySelectorAll('tr');
                 var data = [];
                 
                 for (var i = 0; i < rows.length; i++) {
                     var row = rows[i];
-                    var cells = row.querySelectorAll('td');
+                    // Obtener solo las celdas td que estén visibles (no ocultas)
+                    var allCells = row.querySelectorAll('td');
+                    var cells = [];
                     
-                    // Verificar que tenga al menos las columnas principales
+                    // Filtrar solo celdas visibles (no tienen display: none)
+                    for (var c = 0; c < allCells.length; c++) {
+                        var cell = allCells[c];
+                        var style = window.getComputedStyle(cell);
+                        if (style.display !== 'none' && style.visibility !== 'hidden') {
+                            cells.push(cell);
+                        }
+                    }
+                    
+                    // Verificar que tenga al menos las columnas principales (sin contar columnas ocultas)
                     if (cells.length >= 5) {
                         // Extraer datos de cada columna específica
                         var placa = '';
@@ -364,63 +378,264 @@ class PortalMovilidadScraper:
                         var total = '';
                         
                         // Columna 0: Placa o documento
+                        // Buscar el span con la placa (no el label-small-table)
                         if (cells[0]) {
-                            placa = cells[0].innerText.trim().split('\\n')[0];
+                            var placaSpan = cells[0].querySelector('span.ng-binding:not(.label-small-table)');
+                            if (placaSpan) {
+                                var placaText = placaSpan.textContent || placaSpan.innerText || '';
+                                placa = placaText.trim();
+                                // Si la placa tiene múltiples líneas, tomar solo la primera que tenga formato válido
+                                if (placa.includes('\\n')) {
+                                    var lines = placa.split('\\n');
+                                    for (var l = 0; l < lines.length; l++) {
+                                        var line = lines[l].trim();
+                                        if (/^[A-Z]{3}[0-9]{3}$/i.test(line) || /^[0-9]{7,10}$/.test(line)) {
+                                            placa = line;
+                                            break;
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Fallback: tomar todo el texto y excluir el label
+                                var cellText = cells[0].textContent || cells[0].innerText || '';
+                                cellText = cellText.trim();
+                                var lines = cellText.split(/[\\n\\r]+/);
+                                for (var l = 0; l < lines.length; l++) {
+                                    var line = lines[l].trim();
+                                    // Buscar formato de placa (3 letras + 3 números) o documento (solo números)
+                                    if (/^[A-Z]{3}[0-9]{3}$/i.test(line) || /^[0-9]{7,10}$/.test(line)) {
+                                        placa = line;
+                                        break;
+                                    }
+                                }
+                            }
                         }
                         
                         // Columna 1: Infracción (puede contener fecha)
                         if (cells[1]) {
-                            infraccion = cells[1].innerText.trim();
-                            
-                            // Buscar fecha en el texto de infracción
-                            var patronesFecha = [
-                                /(lunes|martes|miércoles|jueves|viernes|sábado|domingo)\\s+\\d+\\s+de\\s+\\w+\\s+\\d{4}/,
-                                /\\d{1,2}\\s+de\\s+\\w+\\s+\\d{4}/,
-                                /\\d{1,2}\\/\\d{1,2}\\/\\d{4}/
-                            ];
-                            
-                            for (var k = 0; k < patronesFecha.length; k++) {
-                                var fechaMatch = infraccion.match(patronesFecha[k]);
-                                if (fechaMatch) {
-                                    fecha = fechaMatch[0];
-                                    break;
+                            // Buscar el span con la infracción que tiene el popover (el que está visible)
+                            var infraccionSpans = cells[1].querySelectorAll('span.popover-dismiss.ng-binding');
+                            for (var is = 0; is < infraccionSpans.length; is++) {
+                                var span = infraccionSpans[is];
+                                // Verificar que esté visible (no tenga ng-hide, display none, y tenga dimensiones)
+                                var style = window.getComputedStyle(span);
+                                var hasNgHide = span.classList.contains('ng-hide');
+                                var isVisible = !hasNgHide && 
+                                               style.display !== 'none' && 
+                                               style.visibility !== 'hidden' &&
+                                               span.offsetHeight > 0 &&
+                                               span.offsetWidth > 0;
+                                
+                                if (isVisible) {
+                                    // Usar textContent para capturar TODO el texto, incluyendo el que está en elementos hijos
+                                    // textContent captura todo el texto incluso si está en múltiples líneas
+                                    var textContent = span.textContent || span.innerText || '';
+                                    infraccion = textContent.trim();
+                                    // Normalizar espacios múltiples y saltos de línea a un solo espacio
+                                    infraccion = infraccion.replace(/[\\s\\n\\r]+/g, ' ').trim();
+                                    // Si tenemos contenido válido, usarlo
+                                    if (infraccion && infraccion.length > 0) {
+                                        break;
+                                    }
                                 }
                             }
                             
-                            // Limpiar infracción (remover fecha y saltos de línea)
-                            infraccion = infraccion.replace(/\\n.*$/, '').trim();
-                        }
-                        
-                        // Columna 2: Estado
-                        if (cells[2]) {
-                            estado = cells[2].innerText.trim().split('\\n')[0];
-                        }
-                        
-                        // Columna 3: Valor multa
-                        if (cells[3]) {
-                            valor = cells[3].innerText.trim().split('\\n')[0];
-                        }
-                        
-                        // Columna 4: Total a pagar
-                        if (cells[4]) {
-                            total = cells[4].innerText.trim().split('\\n')[0];
+                            // Si no se encontró o es muy corto, buscar cualquier span.ng-binding visible
+                            if (!infraccion || infraccion.trim().length <= 1) {
+                                var allSpans = cells[1].querySelectorAll('span.ng-binding');
+                                for (var as = 0; as < allSpans.length; as++) {
+                                    var span = allSpans[as];
+                                    if (span.classList.contains('label-small-table')) continue;
+                                    var style = window.getComputedStyle(span);
+                                    var hasNgHide = span.classList.contains('ng-hide');
+                                    var isVisible = !hasNgHide && 
+                                                   style.display !== 'none' && 
+                                                   style.visibility !== 'hidden' &&
+                                                   span.offsetHeight > 0 &&
+                                                   span.offsetWidth > 0;
+                                    
+                                    if (isVisible) {
+                                        // Usar textContent para capturar TODO el texto
+                                        var text = (span.textContent || span.innerText || '').trim();
+                                        // Normalizar espacios y saltos de línea
+                                        text = text.replace(/[\\s\\n\\r]+/g, ' ').trim();
+                                        // Verificar que no sea solo "Infracción" y tenga contenido real
+                                        if (text && text.toLowerCase() !== 'infracción' && text.length > 1) {
+                                            infraccion = text;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
                             
-                            // Si el total está vacío o es "Valor multa", usar el valor de la multa
-                            if (!total || total === 'Valor multa' || total === 'Descuento amnistía') {
-                                total = valor; // Usar el valor de la multa como total
+                            // Si aún no tenemos infracción, intentar extraer directamente del texto de la celda
+                            if (!infraccion || infraccion.trim().length <= 1) {
+                                var cellText = (cells[1].textContent || cells[1].innerText || '').trim();
+                                // Remover el label "Infracción" y la fecha
+                                cellText = cellText.replace(/^Infracción\\s*/i, '').trim();
+                                // Remover la fecha si está al final
+                                cellText = cellText.replace(/\\s*(lunes|martes|miércoles|jueves|viernes|sábado|domingo).*$/i, '').trim();
+                                // Normalizar espacios
+                                cellText = cellText.replace(/[\\s\\n\\r]+/g, ' ').trim();
+                                if (cellText && cellText.toLowerCase() !== 'infracción' && cellText.length > 1) {
+                                    infraccion = cellText;
+                                }
+                            }
+                            
+                            // Buscar fecha en el small (siempre está visible)
+                            var fechaSmall = cells[1].querySelector('small');
+                            if (fechaSmall) {
+                                fecha = fechaSmall.innerText.trim();
+                            } else {
+                                // Buscar fecha en el texto de infracción
+                                var patronesFecha = [
+                                    /(lunes|martes|miércoles|jueves|viernes|sábado|domingo)\\s+\\d+\\s+de\\s+\\w+\\s+\\d{4}/,
+                                    /\\d{1,2}\\s+de\\s+\\w+\\s+\\d{4}/,
+                                    /\\d{1,2}\\/\\d{1,2}\\/\\d{4}/
+                                ];
+                                
+                                for (var k = 0; k < patronesFecha.length; k++) {
+                                    var fechaMatch = infraccion.match(patronesFecha[k]);
+                                    if (fechaMatch) {
+                                        fecha = fechaMatch[0];
+                                        break;
+                                    }
+                                }
+                            }
+                            
+                            // Limpiar infracción (remover fecha pero mantener todo el texto de la infracción)
+                            if (infraccion) {
+                                // Normalizar espacios múltiples a uno solo
+                                infraccion = infraccion.replace(/\\s+/g, ' ').trim();
+                                // Remover la fecha si está al final (pero no remover el texto de la infracción)
+                                infraccion = infraccion.replace(/\\s*(lunes|martes|miércoles|jueves|viernes|sábado|domingo)\\s+\\d+\\s+de\\s+\\w+\\s+\\d{4}.*$/i, '').trim();
                             }
                         }
                         
-                        // Solo agregar si tenemos datos válidos
-                        if (placa && infraccion) {
+                        // Columna 2: Estado - Solo extraer el que está visible
+                        if (cells[2]) {
+                            // Buscar todos los spans con estado y encontrar el que está visible
+                            var estadoSpans = cells[2].querySelectorAll('span.ng-binding:not(.label-small-table)');
+                            var estadosVisibles = [];
+                            
+                            for (var es = 0; es < estadoSpans.length; es++) {
+                                var span = estadoSpans[es];
+                                // Verificar que esté visible (no tenga ng-hide, display none, y tenga offsetHeight)
+                                var style = window.getComputedStyle(span);
+                                var hasNgHide = span.classList.contains('ng-hide');
+                                var isVisible = !hasNgHide && 
+                                               style.display !== 'none' && 
+                                               style.visibility !== 'hidden' &&
+                                               span.offsetHeight > 0 &&
+                                               span.offsetWidth > 0;
+                                
+                                if (isVisible) {
+                                    var estadoText = span.textContent.trim() || span.innerText.trim();
+                                    // Excluir textos de botones, elementos adicionales y estados ocultos
+                                    if (estadoText && 
+                                        !estadoText.includes('Agendar') && 
+                                        !estadoText.includes('Descargar') &&
+                                        !estadoText.includes('Acceder') &&
+                                        !estadoText.includes('Pendiente de confirmación') &&
+                                        !estadoText.includes('Pendiente de pago') && // Excluir este también
+                                        !estadoText.includes('Pendiente de notificación') &&
+                                        estadoText.length < 50 &&
+                                        estadoText.length > 0) {
+                                        estadosVisibles.push(estadoText.split('\\n')[0].trim());
+                                    }
+                                }
+                            }
+                            
+                            // Tomar el primer estado visible encontrado
+                            if (estadosVisibles.length > 0) {
+                                estado = estadosVisibles[0];
+                            } else {
+                                // Si no se encontró, intentar extraer del texto de la celda
+                                var cellText = cells[2].innerText.trim();
+                                // Remover el label "Estado"
+                                cellText = cellText.replace(/^Estado\\s*/i, '').trim();
+                                // Tomar la primera línea que no sea un botón o texto oculto
+                                var lines = cellText.split('\\n');
+                                for (var l = 0; l < lines.length; l++) {
+                                    var line = lines[l].trim();
+                                    if (line && 
+                                        !line.includes('Agendar') && 
+                                        !line.includes('Descargar') &&
+                                        !line.includes('Acceder') &&
+                                        !line.includes('Pendiente de confirmación') &&
+                                        line.length < 50 &&
+                                        line.length > 0) {
+                                        estado = line;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        
+                        // Columna 3: Valor multa (puede ser la 4ta si hay columna oculta)
+                        var valorCellIndex = 3;
+                        // Verificar si la columna 3 tiene "Valor multa" como label
+                        if (cells.length > 4 && cells[3] && cells[3].innerText.includes('Valor multa')) {
+                            valorCellIndex = 3;
+                        }
+                        
+                        if (cells[valorCellIndex]) {
+                            // Buscar el span con el valor (no el label-small-table)
+                            var valorSpan = cells[valorCellIndex].querySelector('span.ng-binding:not(.label-small-table)');
+                            if (valorSpan) {
+                                valor = valorSpan.innerText.trim();
+                            } else {
+                                valor = cells[valorCellIndex].innerText.trim();
+                                // Remover el label si está presente
+                                valor = valor.replace(/^Valor multa\\s*/i, '').trim();
+                            }
+                        }
+                        
+                        // Columna 4 o 5: Total a pagar (depende de si hay columna oculta)
+                        var totalCellIndex = cells.length - 2; // Penúltima columna (antes de "Seleccionar")
+                        if (cells[totalCellIndex]) {
+                            // Buscar el div o span con el total
+                            var totalDiv = cells[totalCellIndex].querySelector('div.ng-binding, span.ng-binding:not(.label-small-table)');
+                            if (totalDiv) {
+                                total = totalDiv.innerText.trim();
+                            } else {
+                                total = cells[totalCellIndex].innerText.trim();
+                                // Remover el label si está presente
+                                total = total.replace(/^Total a pagar\\s*/i, '').trim();
+                            }
+                            
+                            // Si el total está vacío o es "Valor multa", usar el valor de la multa
+                            if (!total || total === 'Valor multa' || total === 'Descuento amnistía' || total === 'No aplica') {
+                                if (valor && valor !== 'No aplica') {
+                                    total = valor; // Usar el valor de la multa como total
+                                } else {
+                                    total = 'No aplica';
+                                }
+                            }
+                        }
+                        
+                        // Solo agregar si tenemos datos válidos (placa debe ser formato válido)
+                        // Validar que la placa tenga formato válido y no sea un header
+                        var placaValida = placa && 
+                                         placa.trim().length > 0 &&
+                                         placa.toLowerCase() !== 'placa' && 
+                                         placa.toLowerCase() !== 'documento' &&
+                                         placa.toLowerCase() !== 'placa o documento' &&
+                                         (placa.match(/^[A-Z]{3}[0-9]{3}$/i) || placa.match(/^[0-9]{7,10}$/));
+                        
+                        // Validar que la infracción tenga contenido (mínimo 1 carácter, no solo espacios)
+                        var infraccionValida = infraccion && infraccion.trim().length > 0;
+                        
+                        // Si tenemos placa válida, agregar el registro (aunque la infracción pueda estar vacía)
+                        if (placaValida) {
                             data.push({
-                                fila: i + 1,
-                                placa: placa,
-                                infraccion: infraccion,
-                                fecha: fecha,
-                                estado: estado,
-                                valor: valor,
-                                total: total
+                                fila: data.length + 1,
+                                placa: placa.trim(),
+                                infraccion: infraccionValida ? infraccion.trim() : '',
+                                fecha: fecha ? fecha.trim() : '',
+                                estado: estado ? estado.trim() : '',
+                                valor: valor ? valor.trim() : '',
+                                total: total ? total.trim() : ''
                             });
                         }
                     }
@@ -615,20 +830,20 @@ class PortalMovilidadScraper:
 
 def main():
     """Función principal del script"""
-    # Importar configuración
+    # Importar configuración general
     try:
-        import config as config_medellin
+        from app.config.settings import SCRAPER_HEADLESS
         
-        IDENTIFICATION_NUMBER = config_medellin.PLACA_CONSULTAR
-        HEADLESS_MODE = config_medellin.MODO_HEADLESS
+        IDENTIFICATION_NUMBER = "NFQ469"  # Valor por defecto para ejecución standalone
+        HEADLESS_MODE = SCRAPER_HEADLESS
         
-        logger.info(f"📋 Configuración cargada desde config.py")
+        logger.info(f"📋 Configuración cargada desde settings.py")
         logger.info(f"   - Consulta: {IDENTIFICATION_NUMBER}")
         logger.info(f"   - Headless: {HEADLESS_MODE}")
         
     except ImportError:
         # Fallback a valores por defecto si no existe el archivo de configuración
-        logger.warning("⚠️ No se encontró config.py, usando valores por defecto")
+        logger.warning("⚠️ No se encontró settings.py, usando valores por defecto")
         IDENTIFICATION_NUMBER = "NFQ469"
         HEADLESS_MODE = False
     
