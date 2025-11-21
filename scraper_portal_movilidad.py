@@ -14,6 +14,7 @@ Fecha: Octubre 2025
 import time
 import logging
 import json
+import re
 from datetime import datetime
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -22,6 +23,8 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.keys import Keys
 from selenium.common.exceptions import TimeoutException, NoSuchElementException
+from webdriver_manager.chrome import ChromeDriverManager
+from selenium.webdriver.chrome.service import Service
 
 # Configurar logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -54,14 +57,44 @@ class PortalMovilidadScraper:
             chrome_options.add_argument("--disable-gpu")
             chrome_options.add_argument("--window-size=1920,1080")
             chrome_options.add_argument("--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            chrome_options.add_argument("--ignore-certificate-errors")
             
             chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
             chrome_options.add_experimental_option('useAutomationExtension', False)
             
-            self.driver = webdriver.Chrome(options=chrome_options)
+            # Usar webdriver-manager para manejar ChromeDriver automáticamente
+            try:
+                import os
+                driver_path = ChromeDriverManager().install()
+                
+                if 'THIRD_PARTY' in driver_path or 'NOTICES' in driver_path or not os.access(driver_path, os.X_OK):
+                    driver_dir = os.path.dirname(driver_path)
+                    if os.path.exists(driver_dir):
+                        for file in os.listdir(driver_dir):
+                            file_path = os.path.join(driver_dir, file)
+                            if (file.startswith('chromedriver') or file == 'chromedriver') and os.access(file_path, os.X_OK):
+                                driver_path = file_path
+                                logger.info(f"✅ ChromeDriver encontrado: {driver_path}")
+                                break
+                
+                if not os.path.exists(driver_path) or not os.access(driver_path, os.X_OK):
+                    raise Exception(f"ChromeDriver no es ejecutable: {driver_path}")
+                
+                service = Service(driver_path)
+                self.driver = webdriver.Chrome(service=service, options=chrome_options)
+            except Exception as e:
+                logger.warning(f"⚠️ Error con webdriver-manager: {e}")
+                logger.info("🔄 Intentando con ChromeDriver del sistema...")
+                try:
+                    self.driver = webdriver.Chrome(options=chrome_options)
+                except Exception as e2:
+                    logger.error(f"❌ Error con ChromeDriver del sistema: {e2}")
+                    raise
+            
             self.driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             
-            self.wait = WebDriverWait(self.driver, 30)
+            # Timeout reducido para respuesta rápida (API < 30 seg)
+            self.wait = WebDriverWait(self.driver, 10)
             
             logger.info("✅ Driver configurado correctamente")
             
@@ -69,38 +102,79 @@ class PortalMovilidadScraper:
             logger.error(f"❌ Error configurando driver: {e}")
             raise
     
-    def wait_for_angular_to_load(self):
-        """Espera a que AngularJS cargue completamente"""
+    def wait_for_page_ready(self, timeout=5):
+        """
+        Espera optimizada a que la página esté lista
+        Usa polling rápido para detectar elementos clave
+        """
+        try:
+            logger.info("⏳ Verificando que la página esté lista...")
+            
+            start_time = time.time()
+            while time.time() - start_time < timeout:
+                try:
+                    page_ready = self.driver.execute_script("""
+                        return document.readyState === 'complete' &&
+                               (document.querySelector('input') !== null ||
+                                document.body.innerText.length > 100);
+                    """)
+                    
+                    if page_ready:
+                        logger.info("✅ Página lista")
+                        return True
+                    
+                    time.sleep(0.5)
+                except:
+                    time.sleep(0.5)
+            
+            logger.warning("⚠️ Timeout esperando página, continuando...")
+            return True
+            
+        except Exception as e:
+            logger.warning(f"⚠️ Error verificando página: {e}")
+            return True
+    
+    def wait_for_angular_to_load(self, timeout=8):
+        """
+        Espera optimizada a que AngularJS cargue completamente
+        Usa polling rápido en lugar de espera fija
+        """
         try:
             logger.info("⏳ Esperando a que AngularJS cargue...")
             
-            self.wait.until(lambda driver: driver.execute_script("""
-                return typeof angular !== 'undefined' && 
-                       angular.element(document).injector() !== undefined &&
-                       angular.element(document).injector().get('$http').pendingRequests.length === 0;
-            """))
+            start_time = time.time()
+            while time.time() - start_time < timeout:
+                try:
+                    angular_ready = self.driver.execute_script("""
+                        if (typeof angular !== 'undefined') {
+                            try {
+                                var injector = angular.element(document).injector();
+                                if (injector && injector.get('$http').pendingRequests.length === 0) {
+                                    // Verificar que el contenido esté cargado
+                                    var mainView = document.getElementById('mainView');
+                                    if (mainView && mainView.innerHTML.trim()) {
+                                        return true;
+                                    }
+                                }
+                            } catch(e) {}
+                        }
+                        return false;
+                    """)
+                    
+                    if angular_ready:
+                        logger.info("✅ AngularJS cargado completamente")
+                        return True
+                    
+                    time.sleep(0.5)
+                except:
+                    time.sleep(0.5)
             
-            logger.info("✅ AngularJS cargado completamente")
-            time.sleep(3)
+            logger.warning("⚠️ Timeout esperando AngularJS, continuando...")
+            return True  # Continuar de todas formas
             
-            try:
-                main_view = self.driver.find_element(By.ID, "mainView")
-                if main_view.get_attribute("innerHTML").strip():
-                    logger.info("✅ Contenido dinámico cargado")
-                    return True
-                else:
-                    logger.warning("⚠️ Contenido aún vacío")
-                    return False
-            except NoSuchElementException:
-                logger.warning("⚠️ Elemento mainView no encontrado")
-                return False
-                
-        except TimeoutException:
-            logger.warning("⚠️ Timeout esperando AngularJS")
-            return False
         except Exception as e:
-            logger.error(f"❌ Error esperando AngularJS: {e}")
-            return False
+            logger.warning(f"⚠️ Error esperando AngularJS: {e}")
+            return True  # Continuar de todas formas
     
     def close_modal_and_remove_overlays(self):
         """Cierra el modal inicial y remueve overlays interferentes"""
@@ -119,7 +193,7 @@ class PortalMovilidadScraper:
                         # Cerrar con tecla Escape
                         body = self.driver.find_element(By.TAG_NAME, "body")
                         body.send_keys(Keys.ESCAPE)
-                        time.sleep(2)
+                        time.sleep(0.5)
                         break
                 except NoSuchElementException:
                     continue
@@ -140,7 +214,7 @@ class PortalMovilidadScraper:
             """)
             
             logger.info("✅ Modal cerrado y overlays removidos")
-            time.sleep(2)
+            time.sleep(0.5)
             return True
             
         except Exception as e:
@@ -174,9 +248,14 @@ class PortalMovilidadScraper:
                 element.style.zIndex = '99999';
                 element.style.pointerEvents = 'auto';
                 element.focus();
+                element.scrollIntoView({behavior: 'smooth', block: 'center'});
             """, search_input)
             
-            time.sleep(1)
+            time.sleep(0.3)
+            
+            # Limpiar campo y escribir valor
+            search_input.clear()
+            time.sleep(0.3)
             
             # Escribir valor con JavaScript
             self.driver.execute_script("""
@@ -185,9 +264,11 @@ class PortalMovilidadScraper:
                 element.value = value;
                 element.dispatchEvent(new Event('input', { bubbles: true }));
                 element.dispatchEvent(new Event('change', { bubbles: true }));
+                element.dispatchEvent(new Event('keyup', { bubbles: true }));
             """, search_input, identification_number)
             
             logger.info(f"✅ Valor ingresado: {identification_number}")
+            time.sleep(0.3)
             
             # Buscar y hacer clic en botón de búsqueda
             search_button = self.wait.until(EC.presence_of_element_located((By.ID, "btnBuscar")))
@@ -201,15 +282,47 @@ class PortalMovilidadScraper:
                 element.style.pointerEvents = 'auto';
             """, search_button)
             
-            time.sleep(1)
+            time.sleep(0.3)
             
             # Hacer clic con JavaScript
             self.driver.execute_script("arguments[0].click();", search_button)
             
             logger.info("✅ Búsqueda iniciada")
             
-            # Esperar a que carguen los resultados
-            time.sleep(5)
+            # Espera optimizada para resultados con polling rápido
+            logger.info("⏳ Esperando resultados...")
+            max_wait = 8
+            start_time = time.time()
+            
+            while time.time() - start_time < max_wait:
+                has_result = self.driver.execute_script("""
+                    // Verificar si hay tabla de resultados
+                    var table = document.querySelector('table');
+                    if (table) {
+                        var rows = table.querySelectorAll('tbody tr, tr:not(:first-child)');
+                        if (rows.length > 0) {
+                            return true;
+                        }
+                    }
+                    
+                    // Verificar si hay mensaje de "sin resultados"
+                    var bodyText = document.body.innerText;
+                    if (bodyText.includes('no tiene multas') || 
+                        bodyText.includes('no se encontraron')) {
+                        return true;
+                    }
+                    
+                    return false;
+                """)
+                
+                if has_result:
+                    logger.info("✅ Resultados detectados")
+                    break
+                
+                time.sleep(0.5)
+            
+            # Esperar un poco más para que Angular procese
+            time.sleep(1)
             
             return True
             
@@ -317,11 +430,30 @@ class PortalMovilidadScraper:
             """)
             
             self.multas_data = table_data
-            logger.info(f"✅ Extracción completada: {len(self.multas_data)} multas encontradas")
             
-            # Mostrar resumen de datos extraídos
-            for i, multa in enumerate(self.multas_data, 1):
-                logger.info(f"✅ Multa {i}: {multa['placa']} - {multa['infraccion'][:30]}... - {multa['valor']}")
+            # Si no se encontraron datos, verificar mensajes
+            if len(self.multas_data) == 0:
+                try:
+                    mensajes = self.driver.find_elements(By.XPATH, 
+                        "//*[contains(text(), 'no tiene multas') or " +
+                        "contains(text(), 'no se encontraron') or " +
+                        "contains(text(), 'sin resultados')]")
+                    
+                    if mensajes:
+                        logger.info("ℹ️ Sin multas detectado")
+                        # Dejar el array vacío (consistente con otros scrapers)
+                        self.multas_data = []
+                except:
+                    pass
+            
+            if len(self.multas_data) == 0:
+                logger.info("ℹ️ No se encontraron multas")
+            else:
+                logger.info(f"✅ Extracción completada: {len(self.multas_data)} multas encontradas")
+                
+                # Mostrar resumen de datos extraídos
+                for i, multa in enumerate(self.multas_data, 1):
+                    logger.info(f"✅ Multa {i}: {multa['placa']} - {multa['infraccion'][:30]}... - {multa['valor']}")
             
             return True
             
@@ -343,13 +475,14 @@ class PortalMovilidadScraper:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             
             # Guardar como JSON
-            json_filename = f"multas_{identification_number}_{timestamp}.json"
+            json_filename = f"multas_medellin_{identification_number}_{timestamp}.json"
             with open(json_filename, 'w', encoding='utf-8') as f:
                 json.dump({
                     'fecha_extraccion': datetime.now().isoformat(),
-                    'placa_consultada': identification_number,
-                    'total_multas': len(self.multas_data),
-                    'multas': self.multas_data
+                    'portal': 'Medellín - Portal de Movilidad',
+                    'identificacion_consultada': identification_number,
+                    'total_registros': len(self.multas_data),
+                    'registros': self.multas_data
                 }, f, ensure_ascii=False, indent=2)
             
             logger.info(f"✅ Datos guardados en JSON: {json_filename}")
@@ -372,6 +505,13 @@ class PortalMovilidadScraper:
             print("="*80)
             print(f"📅 Fecha de extracción: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
             print(f"🔢 Total de multas encontradas: {len(self.multas_data)}")
+            
+            # Si no hay registros, mostrar mensaje
+            if len(self.multas_data) == 0:
+                print(f"\nℹ️ RESULTADO DE LA CONSULTA:")
+                print(f"   No se encontraron multas")
+                print("\n" + "="*80)
+                return
             
             if self.multas_data:
                 total_pagar = 0
@@ -425,9 +565,13 @@ class PortalMovilidadScraper:
             
             # Navegar a la página
             self.driver.get(self.url)
+            logger.info(f"🌐 Navegando a: {self.url}")
             
-            # Esperar AngularJS
-            self.wait_for_angular_to_load()
+            # Esperar a que la página esté lista
+            self.wait_for_page_ready(timeout=5)
+            
+            # Esperar AngularJS (optimizado)
+            self.wait_for_angular_to_load(timeout=8)
             
             # Cerrar modal y overlays
             self.close_modal_and_remove_overlays()
@@ -439,8 +583,8 @@ class PortalMovilidadScraper:
             
             # Extraer datos de multas
             if not self.extract_multas_data():
-                logger.error("❌ Error extrayendo datos")
-                return False
+                logger.warning("⚠️ No se encontraron datos o error extrayendo")
+                # Continuar de todas formas para guardar lo que haya
             
             # Guardar datos en JSON
             json_file = self.save_data_to_json(identification_number)
@@ -448,10 +592,13 @@ class PortalMovilidadScraper:
             # Imprimir resumen
             self.print_summary(identification_number)
             
-            # Capturar screenshot final
-            screenshot_path = f"resultado_multas_{identification_number}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
-            self.driver.save_screenshot(screenshot_path)
-            logger.info(f"📸 Screenshot guardado: {screenshot_path}")
+            # Capturar screenshot final (opcional)
+            try:
+                screenshot_path = f"resultado_medellin_{identification_number}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+                self.driver.save_screenshot(screenshot_path)
+                logger.info(f"📸 Screenshot guardado: {screenshot_path}")
+            except Exception as e:
+                logger.warning(f"⚠️ No se pudo guardar screenshot: {e}")
             
             logger.info("✅ Scraping completado exitosamente")
             return True
@@ -468,9 +615,22 @@ class PortalMovilidadScraper:
 
 def main():
     """Función principal del script"""
-    # Configuración
-    IDENTIFICATION_NUMBER = "NFQ469"  # Cambiar por la placa que desees consultar
-    HEADLESS_MODE = True  # Cambiar a True para ejecutar sin interfaz gráfica
+    # Importar configuración
+    try:
+        import config as config_medellin
+        
+        IDENTIFICATION_NUMBER = config_medellin.PLACA_CONSULTAR
+        HEADLESS_MODE = config_medellin.MODO_HEADLESS
+        
+        logger.info(f"📋 Configuración cargada desde config.py")
+        logger.info(f"   - Consulta: {IDENTIFICATION_NUMBER}")
+        logger.info(f"   - Headless: {HEADLESS_MODE}")
+        
+    except ImportError:
+        # Fallback a valores por defecto si no existe el archivo de configuración
+        logger.warning("⚠️ No se encontró config.py, usando valores por defecto")
+        IDENTIFICATION_NUMBER = "NFQ469"
+        HEADLESS_MODE = False
     
     scraper = None
     
@@ -491,6 +651,9 @@ def main():
         
     finally:
         if scraper:
+            if not HEADLESS_MODE and logger.level == logging.DEBUG:
+                logger.info("⏳ Esperando 5 segundos antes de cerrar el navegador...")
+                time.sleep(5)
             scraper.close()
 
 if __name__ == "__main__":

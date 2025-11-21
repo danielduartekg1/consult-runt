@@ -1,10 +1,15 @@
-# 🚗 Portal de Movilidad Medellín - Scraper
+# 🚗 Scrapers de Portales de Movilidad - Colombia
 
-Script automatizado para consultar multas de tránsito en el Portal de Movilidad de Medellín.
+Scripts automatizados para consultar multas e infracciones de tránsito en portales gubernamentales de diferentes ciudades de Colombia.
 
 ## 📋 Descripción
 
-Este proyecto permite consultar automáticamente las multas de tránsito asociadas a una placa de vehículo o número de documento de identidad en el Portal de Movilidad de la Alcaldía de Medellín.
+Este proyecto contiene scrapers automatizados para consultar multas e infracciones de tránsito en:
+
+- **Medellín**: Portal de Movilidad de la Alcaldía de Medellín
+- **Barranquilla**: Portal de Consulta Estado de Cuenta de la Alcaldía de Barranquilla
+
+Cada scraper permite consultar automáticamente las multas/infracciones asociadas a una placa de vehículo o número de documento de identidad.
 
 ## ✨ Características
 
@@ -35,8 +40,10 @@ source venv/bin/activate  # En Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 4. Instalar ChromeDriver
-El script requiere ChromeDriver. Si no lo tienes instalado:
+### 4. ChromeDriver
+**Nota:** El scraper de Barranquilla usa `webdriver-manager` que instala ChromeDriver automáticamente. El scraper de Medellín requiere ChromeDriver instalado manualmente.
+
+**Si necesitas instalarlo manualmente:**
 
 **macOS (con Homebrew):**
 ```bash
@@ -53,34 +60,56 @@ Descargar desde [ChromeDriver Downloads](https://chromedriver.chromium.org/)
 
 ## 📖 Uso
 
-### Uso básico
+### Scraper de Medellín
+
+#### Uso básico
 ```bash
-python scraper_portal_movilidad_final.py
+python scraper_portal_movilidad.py
 ```
 
-### Personalizar la consulta
-Edita el archivo `scraper_portal_movilidad_final.py` y cambia la variable:
+#### Personalizar la consulta
+Edita el archivo `scraper_portal_movilidad.py` y cambia las variables:
 
 ```python
-IDENTIFICATION_NUMBER = "TU_PLACA_AQUI"  # Ejemplo: "ABC123" o "12345678"
+IDENTIFICATION_NUMBER = "TU_PLACA_AQUI"  # Ejemplo: "NFQ469" o "12345678"
+HEADLESS_MODE = False  # True para ejecutar sin interfaz gráfica
 ```
 
-### Modo headless (sin interfaz gráfica)
+### Scraper de Barranquilla
+
+#### Uso básico
+```bash
+python scraper_portal_barranquilla.py
+```
+
+#### Personalizar la consulta
+Edita el archivo `scraper_portal_barranquilla.py` y cambia las variables:
+
 ```python
-HEADLESS_MODE = True  # Cambiar a True para ejecutar en segundo plano
+IDENTIFICATION_NUMBER = "TU_PLACA_AQUI"  # Ejemplo: "ABC123" o "1234567890"
+TIPO_CONSULTA = "placa"  # 'placa' o 'cedula'
+HEADLESS_MODE = False  # True para ejecutar sin interfaz gráfica
+```
+
+#### Usar archivo de configuración
+También puedes editar `config_barranquilla.py`:
+
+```python
+PLACA_CONSULTAR = "ABC123"
+CEDULA_CONSULTAR = "1234567890"
+TIPO_CONSULTA = "placa"  # o "cedula"
+MODO_HEADLESS = False
 ```
 
 ## 📊 Archivos generados
 
-El script genera los siguientes archivos:
-
-### Archivos de datos:
+### Scraper de Medellín
 - `multas_[PLACA]_[TIMESTAMP].json` - Datos estructurados en JSON
-- `multas_[PLACA]_[TIMESTAMP].csv` - Datos en formato CSV para Excel
-- `multas_[PLACA]_[TIMESTAMP].txt` - Reporte legible en texto plano
-
-### Archivos de evidencia:
 - `resultado_multas_[PLACA]_[TIMESTAMP].png` - Screenshot de los resultados
+
+### Scraper de Barranquilla
+- `infracciones_barranquilla_[PLACA]_[TIMESTAMP].json` - Datos estructurados en JSON
+- `resultado_barranquilla_[PLACA]_[TIMESTAMP].png` - Screenshot de los resultados
 
 ### Ejemplo de estructura JSON:
 ```json
@@ -120,14 +149,15 @@ self.wait = WebDriverWait(self.driver, 30)  # 30 segundos de timeout
 ## 📁 Estructura del proyecto
 
 ```
-rentandes-comparendos/
-├── scraper_portal_movilidad_final.py  # Script principal
+api-rentandes-comparendos/
+├── scraper_portal_movilidad.py       # Scraper de Medellín
+├── scraper_portal_barranquilla.py    # Scraper de Barranquilla
+├── config.py                         # Configuración Medellín
+├── config_barranquilla.py            # Configuración Barranquilla
 ├── requirements.txt                   # Dependencias Python
-├── setup.sh                          # Script de configuración
 ├── README.md                         # Este archivo
 ├── .gitignore                        # Archivos a ignorar en Git
-├── archivos_finales/                  # Archivos de datos generados
-└── archivos_temporales/               # Archivos de prueba y desarrollo
+└── venv/                             # Entorno virtual
 ```
 
 ## 🛠️ Solución de problemas
@@ -175,7 +205,7 @@ Este proyecto está bajo la Licencia MIT. Ver el archivo `LICENSE` para más det
 
 ## ⚠️ Disclaimer
 
-Este script es para fines educativos y de automatización personal. Úsalo responsablemente y respeta los términos de servicio del Portal de Movilidad de Medellín.
+Estos scripts son para fines educativos y de automatización personal. Úsalos responsablemente y respeta los términos de servicio de los portales gubernamentales correspondientes.
 
 ## 📞 Soporte
 
@@ -184,5 +214,16 @@ Si encuentras algún problema o tienes sugerencias, por favor abre un issue en e
 ---
 
 **Desarrollado por:** Benjamin Montes  
-**Fecha:** Octubre 2025  
-**Versión:** 1.0.0
+**Fecha:** Enero 2025  
+**Versión:** 1.1.0
+
+## 🆕 Changelog
+
+### v1.1.0 (Enero 2025)
+- ✅ Agregado scraper para Portal de Barranquilla
+- ✅ Integración de `webdriver-manager` para manejo automático de ChromeDriver
+- ✅ Soporte para consulta por placa y cédula en Barranquilla
+- ✅ Archivos de configuración separados por ciudad
+
+### v1.0.0 (Octubre 2025)
+- ✅ Scraper inicial para Portal de Medellín
