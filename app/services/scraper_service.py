@@ -13,7 +13,8 @@ from app.scrapers import (
     PortalBarranquillaScraper,
     PortalItaguiScraper,
     PortalEnvigadoScraper,
-    PortalSimitScraper
+    PortalSimitScraper,
+    PortalRuntScraper
 )
 
 logger = logging.getLogger(__name__)
@@ -70,13 +71,12 @@ class ScraperService:
                 scraper.close()
     
     @staticmethod
-    def ejecutar_barranquilla(placa: str, tipo: str = "placa") -> dict:
+    def ejecutar_barranquilla(placa: str) -> dict:
         """
         Ejecuta el scraper de Barranquilla y devuelve los datos
         
         Args:
-            placa: Placa o cédula a consultar
-            tipo: Tipo de consulta ('placa' o 'cedula')
+            placa: Placa del vehículo a consultar
             
         Returns:
             dict: Datos extraídos en formato JSON
@@ -86,7 +86,7 @@ class ScraperService:
         """
         scraper = None
         try:
-            logger.info(f"🔍 Ejecutando scraper Barranquilla - {tipo}: {placa}")
+            logger.info(f"🔍 Ejecutando scraper Barranquilla - Placa: {placa}")
             scraper = PortalBarranquillaScraper(headless=True)
             scraper.setup_driver()
             
@@ -94,7 +94,7 @@ class ScraperService:
             scraper.wait_for_page_ready(timeout=5)
             scraper.wait_for_angular_to_load(timeout=8)
             
-            if not scraper.perform_search(placa, tipo):
+            if not scraper.perform_search(placa, "placa"):
                 raise Exception("Error en la búsqueda")
             
             scraper.extract_infracciones_data()
@@ -116,13 +116,12 @@ class ScraperService:
                 scraper.close()
     
     @staticmethod
-    def ejecutar_itagui(placa: str, tipo: str = "placa") -> dict:
+    def ejecutar_itagui(placa: str) -> dict:
         """
         Ejecuta el scraper de Itagüí y devuelve los datos
         
         Args:
-            placa: Placa o documento a consultar
-            tipo: Tipo de consulta ('placa' o 'documento')
+            placa: Placa del vehículo a consultar
             
         Returns:
             dict: Datos extraídos en formato JSON
@@ -132,7 +131,7 @@ class ScraperService:
         """
         scraper = None
         try:
-            logger.info(f"🔍 Ejecutando scraper Itagüí - {tipo}: {placa}")
+            logger.info(f"🔍 Ejecutando scraper Itagüí - Placa: {placa}")
             scraper = PortalItaguiScraper(headless=True, tipo_consulta="estado_vehiculo")
             scraper.setup_driver()
             
@@ -142,7 +141,7 @@ class ScraperService:
             if not scraper.navigate_to_consulta(scraper.tipo_consulta):
                 raise Exception("Error navegando a la opción de consulta")
             
-            if not scraper.perform_search(placa, tipo):
+            if not scraper.perform_search(placa, "placa"):
                 raise Exception("Error en la búsqueda")
             
             scraper.extract_multas_data()
@@ -164,13 +163,12 @@ class ScraperService:
                 scraper.close()
     
     @staticmethod
-    def ejecutar_envigado(placa: str, tipo: str = "placa") -> dict:
+    def ejecutar_envigado(placa: str) -> dict:
         """
         Ejecuta el scraper de Envigado y devuelve los datos
         
         Args:
-            placa: Placa o documento a consultar
-            tipo: Tipo de consulta ('placa' o 'documento')
+            placa: Placa del vehículo a consultar
             
         Returns:
             dict: Datos extraídos en formato JSON
@@ -180,7 +178,7 @@ class ScraperService:
         """
         scraper = None
         try:
-            logger.info(f"🔍 Ejecutando scraper Envigado - {tipo}: {placa}")
+            logger.info(f"🔍 Ejecutando scraper Envigado - Placa: {placa}")
             scraper = PortalEnvigadoScraper(headless=True)
             scraper.setup_driver()
             
@@ -188,7 +186,7 @@ class ScraperService:
             scraper.wait_for_page_ready(timeout=5)
             scraper.wait_for_angular_to_load(timeout=8)
             
-            if not scraper.perform_search(placa, tipo):
+            if not scraper.perform_search(placa, "placa"):
                 raise Exception("Error en la búsqueda")
             
             scraper.extract_multas_data()
@@ -248,6 +246,53 @@ class ScraperService:
             }
         except Exception as e:
             logger.error(f"❌ Error en scraper SIMIT: {e}")
+            logger.error(traceback.format_exc())
+            raise
+        finally:
+            if scraper:
+                scraper.close()
+    
+    @staticmethod
+    def ejecutar_runt(placa: str, nit: str) -> dict:
+        """
+        Ejecuta el scraper de RUNT y devuelve los datos del vehículo
+        
+        Args:
+            placa: Placa del vehículo a consultar
+            nit: NIT del propietario
+            
+        Returns:
+            dict: Datos extraídos en formato JSON
+            
+        Raises:
+            Exception: Si hay error al ejecutar el scraper
+        """
+        scraper = None
+        try:
+            logger.info(f"🔍 Ejecutando scraper RUNT - Placa: {placa}, NIT: {nit}")
+            # Ejecutar sin headless para poder ver el navegador
+            scraper = PortalRuntScraper(headless=True)
+            scraper.setup_driver()
+            
+            scraper.driver.get(scraper.url)
+            scraper.wait_for_page_ready(timeout=5)
+            scraper.wait_for_angular_to_load(timeout=8)
+            
+            if not scraper.perform_search(placa, nit):
+                raise Exception("Error en la búsqueda")
+            
+            scraper.extract_vehiculo_data()
+            
+            return {
+                'fecha_extraccion': datetime.now().isoformat(),
+                'portal': 'RUNT - Portal Público',
+                'placa_consultada': placa,
+                'nit_consultado': nit,
+                'datos_vehiculo': scraper.vehiculo_data,
+                'exito': True
+            }
+        except Exception as e:
+            logger.error(f"❌ Error en scraper RUNT: {e}")
             logger.error(traceback.format_exc())
             raise
         finally:

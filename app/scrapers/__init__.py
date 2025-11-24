@@ -7,6 +7,7 @@ from .barranquilla import PortalBarranquillaScraper
 from .itagui import PortalItaguiScraper
 from .envigado import PortalEnvigadoScraper
 from .simit import PortalSimitScraper
+from .runt import PortalRuntScraper
 
 __all__ = [
     'PortalMovilidadScraper',
@@ -14,5 +15,6 @@ __all__ = [
     'PortalItaguiScraper',
     'PortalEnvigadoScraper',
     'PortalSimitScraper',
+    'PortalRuntScraper',
 ]
 
