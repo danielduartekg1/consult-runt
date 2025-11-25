@@ -24,7 +24,8 @@ api-rentandes-comparendos/
 │       ├── barranquilla.py
 │       ├── itagui.py
 │       ├── envigado.py
-│       └── simit.py
+│       ├── simit.py
+│       └── runt.py
 ├── venv/                       # Entorno virtual
 ├── requirements.txt            # Dependencias del proyecto
 ├── run.py                      # Script para ejecutar la API
@@ -83,10 +84,11 @@ La API estará disponible en: `http://localhost:8000`
 ## 📋 Endpoints Disponibles
 
 - **Medellín**: `GET /api/v1/medellin?placa={placa}`
-- **Barranquilla**: `GET /api/v1/barranquilla?placa={placa}&tipo=placa`
-- **Itagüí**: `GET /api/v1/itagui?placa={placa}&tipo=placa`
-- **Envigado**: `GET /api/v1/envigado?placa={placa}&tipo=placa`
+- **Barranquilla**: `GET /api/v1/barranquilla?placa={placa}`
+- **Itagüí**: `GET /api/v1/itagui?placa={placa}`
+- **Envigado**: `GET /api/v1/envigado?placa={placa}`
 - **SIMIT**: `GET /api/v1/simit?placa={placa}`
+- **RUNT**: `GET /api/v1/runt?placa={placa}&nit={nit}`
 - **Health Check**: `GET /health`
 - **Documentación**: `GET /docs` (Swagger UI)
 
@@ -104,9 +106,14 @@ curl "http://localhost:8000/api/v1/medellin?placa=NFQ469"
 curl "http://localhost:8000/api/v1/simit?placa=HKY961"
 ```
 
-### Consultar en Barranquilla por cédula
+### Consultar en Barranquilla
 ```bash
-curl "http://localhost:8000/api/v1/barranquilla?placa=1234567890&tipo=cedula"
+curl "http://localhost:8000/api/v1/barranquilla?placa=ABC123"
+```
+
+### Consultar en RUNT
+```bash
+curl "http://localhost:8000/api/v1/runt?placa=HKY961&nit=123456789"
 ```
 
 ## 📊 Formato de Respuesta
@@ -160,12 +167,77 @@ Una vez que la API esté corriendo, puedes acceder a:
 - **Uvicorn**: Servidor ASGI de alto rendimiento
 - **Pydantic**: Validación de datos
 
+## ☁️ Despliegue en Google Cloud Run
+
+### Prerrequisitos
+
+1. **Google Cloud SDK instalado**
+2. **Proyecto de Google Cloud creado**
+3. **Container Registry o Artifact Registry habilitado**
+
+### Pasos para Desplegar
+
+1. **Autenticarse en Google Cloud:**
+```bash
+gcloud auth login
+gcloud config set project TU_PROJECT_ID
+```
+
+2. **Habilitar APIs necesarias:**
+```bash
+gcloud services enable run.googleapis.com
+gcloud services enable cloudbuild.googleapis.com
+gcloud services enable containerregistry.googleapis.com
+```
+
+3. **Construir y desplegar la imagen:**
+```bash
+# Construir la imagen
+gcloud builds submit --tag gcr.io/TU_PROJECT_ID/api-rentandes-comparendos
+
+# Desplegar a Cloud Run
+gcloud run deploy api-rentandes-comparendos \
+  --image gcr.io/TU_PROJECT_ID/api-rentandes-comparendos \
+  --platform managed \
+  --region us-central1 \
+  --allow-unauthenticated \
+  --memory 2Gi \
+  --cpu 2 \
+  --timeout 300 \
+  --max-instances 10
+```
+
+### Configuración Recomendada para Cloud Run
+
+- **Memoria**: 2Gi (mínimo recomendado para Selenium)
+- **CPU**: 2 vCPU
+- **Timeout**: 300 segundos (5 minutos)
+- **Máximo de instancias**: 10 (ajustar según necesidad)
+- **Concurrencia**: 1 (recomendado para scrapers)
+
+### Variables de Entorno (Opcional)
+
+Puedes configurar variables de entorno en Cloud Run:
+```bash
+gcloud run services update api-rentandes-comparendos \
+  --update-env-vars LOG_LEVEL=INFO
+```
+
+### CI/CD con Cloud Build
+
+El proyecto incluye `cloudbuild.yaml` para automatizar el despliegue:
+```bash
+gcloud builds submit --config cloudbuild.yaml
+```
+
 ## 📝 Notas
 
 - Los scrapers están optimizados para responder en menos de 30 segundos
 - Todos los scrapers ejecutan en modo headless (sin interfaz gráfica) en la API
 - Los errores se manejan apropiadamente y devuelven códigos HTTP adecuados
 - La estructura del proyecto está organizada para facilitar el mantenimiento y escalabilidad
+- **Cloud Run**: El Dockerfile está optimizado para ejecutarse en contenedores sin interfaz gráfica
+- **Chrome**: Se instala automáticamente en el contenedor junto con Tesseract OCR
 
 ## 📄 Licencia
 

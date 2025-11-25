@@ -37,23 +37,7 @@ async def root():
     """Endpoint raíz con información de la API"""
     return {
         "mensaje": "API de Consulta de Multas y Comparendos",
-        "version": "1.0.0",
-        "endpoints": {
-            "medellin": "/api/v1/medellin?placa={placa}",
-            "barranquilla": "/api/v1/barranquilla?placa={placa}&tipo=placa",
-            "itagui": "/api/v1/itagui?placa={placa}&tipo=placa",
-            "envigado": "/api/v1/envigado?placa={placa}&tipo=placa",
-            "simit": "/api/v1/simit?placa={placa}"
-        }
-    }
-
-
-@app.get("/health")
-async def health_check():
-    """Endpoint de salud para verificar que la API está funcionando"""
-    return {
-        "status": "ok",
-        "timestamp": datetime.now().isoformat()
+        "version": "1.0.0"
     }
 
 
