@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y \
     ca-certificates \
     fonts-liberation \
     libasound2 \
+    libglib2.0-0 \
     libatk-bridge2.0-0 \
     libatk1.0-0 \
     libatspi2.0-0 \
@@ -24,6 +25,9 @@ RUN apt-get update && apt-get install -y \
     libdrm2 \
     libgbm1 \
     libgtk-3-0 \
+    libxi6 \
+    libxss1 \
+    libx11-xcb1 \
     libnspr4 \
     libnss3 \
     libwayland-client0 \
@@ -36,7 +40,9 @@ RUN apt-get update && apt-get install -y \
     libu2f-udev \
     libvulkan1 \
     tesseract-ocr \
+    tesseract-ocr-eng \
     tesseract-ocr-spa \
+    libtesseract-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Instalar Google Chrome (método moderno sin apt-key)
@@ -51,7 +57,8 @@ WORKDIR /app
 
 # Copiar requirements y instalar dependencias de Python
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -r requirements.txt
 
 # Copiar el código de la aplicación
 COPY . .
