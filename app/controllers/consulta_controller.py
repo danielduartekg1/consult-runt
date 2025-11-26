@@ -10,6 +10,7 @@ from typing import Optional
 import logging
 
 from app.services.scraper_service import ScraperService
+from app.scrapers import CaptchaError
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,16 @@ async def consultar_runt(
         resultado = ScraperService.ejecutar_runt(placa, nit)
         logger.info(f"✅ Respuesta exitosa - RUNT - Placa: {placa}, NIT: {nit}")
         return JSONResponse(content=resultado)
+    except CaptchaError as e:
+        logger.error(f"❌ Error de captcha en RUNT: {e}")
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "captcha_error",
+                "message": str(e),
+                "description": "No se pudo resolver el captcha después de múltiples intentos. Por favor, intente nuevamente."
+            }
+        )
     except Exception as e:
         logger.error(f"❌ Error consultando RUNT: {e}")
         raise HTTPException(

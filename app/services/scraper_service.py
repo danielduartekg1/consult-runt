@@ -14,7 +14,8 @@ from app.scrapers import (
     PortalItaguiScraper,
     PortalEnvigadoScraper,
     PortalSimitScraper,
-    PortalRuntScraper
+    PortalRuntScraper,
+    CaptchaError
 )
 
 logger = logging.getLogger(__name__)
@@ -291,6 +292,10 @@ class ScraperService:
                 'datos_vehiculo': scraper.vehiculo_data,
                 'exito': True
             }
+        except CaptchaError as e:
+            logger.error(f"❌ Error de captcha en scraper RUNT: {e}")
+            # Re-lanzar la excepción para que el controlador la maneje
+            raise
         except Exception as e:
             logger.error(f"❌ Error en scraper RUNT: {e}")
             logger.error(traceback.format_exc())
