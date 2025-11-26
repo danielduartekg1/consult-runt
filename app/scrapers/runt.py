@@ -56,6 +56,11 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 
+class CaptchaError(Exception):
+    """Excepción personalizada para errores de captcha"""
+    pass
+
+
 class PortalRuntScraper:
     def __init__(self, headless=False):
         """
@@ -430,7 +435,7 @@ class PortalRuntScraper:
                         continue
                     else:
                         logger.error("❌ No se pudo resolver el captcha después de 3 intentos")
-                        return False
+                        raise CaptchaError("No se pudo resolver el captcha después de 3 intentos")
                 
                 # Ingresar captcha
                 try:
@@ -472,7 +477,7 @@ class PortalRuntScraper:
                             continue
                         else:
                             logger.error("❌ Captcha incorrecto después de 3 intentos")
-                            return False
+                            raise CaptchaError("Captcha incorrecto después de 3 intentos")
                     else:
                         # No hay error, la búsqueda fue exitosa
                         captcha_success = True
@@ -494,7 +499,7 @@ class PortalRuntScraper:
                                 time.sleep(1)
                                 continue
                             else:
-                                return False
+                                raise CaptchaError("Captcha incorrecto después de 3 intentos")
                         else:
                             captcha_success = True
                             break
@@ -507,7 +512,7 @@ class PortalRuntScraper:
             
             if not captcha_success:
                 logger.error("❌ No se pudo completar la búsqueda después de 3 intentos de captcha")
-                return False
+                raise CaptchaError("No se pudo completar la búsqueda después de 3 intentos de captcha")
             
             # Esperar a que cargue la página de resultados
             logger.info("⏳ Esperando resultados...")
@@ -531,88 +536,91 @@ class PortalRuntScraper:
         try:
             logger.info("📊 Extrayendo datos del vehículo...")
             
+            # Obtener la placa primero para determinar si es MC
+            placa = self.driver.execute_script("""
+                var labels = document.querySelectorAll('label');
+                for (var i = 0; i < labels.length; i++) {
+                    var label = labels[i];
+                    var text = (label.textContent || label.innerText || '').trim().toUpperCase();
+                    if (text.includes('PLACA DEL VEHÍCULO') || text.includes('PLACA')) {
+                        var row = label.closest('.row');
+                        if (row) {
+                            var labelDiv = label.closest('.col-xs-12, .col-md-3, .col-sm-3');
+                            var valueDivs = row.querySelectorAll('.show-grande');
+                            for (var j = 0; j < valueDivs.length; j++) {
+                                if (labelDiv && !labelDiv.contains(valueDivs[j])) {
+                                    var b = valueDivs[j].querySelector('b');
+                                    if (b) {
+                                        return (b.textContent || b.innerText || '').trim();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return '';
+            """)
+            
+            es_mc = placa and placa.upper().startswith('MC')
+            
             # Usar JavaScript para extraer todos los datos
             vehiculo_data = self.driver.execute_script("""
                 var data = {};
+                var esMC = arguments[0];
                 
-                // Función auxiliar para obtener texto de un elemento
-                function getText(selector) {
-                    var elem = document.querySelector(selector);
-                    return elem ? (elem.textContent || elem.innerText || '').trim() : '';
-                }
-                
-                // Función auxiliar para obtener texto por label (mejorada)
-                function getTextByLabel(labelText) {
-                    // Normalizar el texto del label
-                    var normalizedLabel = labelText.toUpperCase().trim();
-                    
-                    // Buscar en todos los elementos posibles
-                    var allElements = document.querySelectorAll('*');
-                    for (var i = 0; i < allElements.length; i++) {
-                        var elem = allElements[i];
-                        var text = (elem.textContent || elem.innerText || '').trim().toUpperCase();
+                // Función mejorada para obtener valor por label
+                // Busca el label exacto y extrae solo el valor del <b> en el div siguiente
+                function getValueByLabel(labelText) {
+                    var labels = document.querySelectorAll('label');
+                    for (var i = 0; i < labels.length; i++) {
+                        var label = labels[i];
+                        var labelTextContent = (label.textContent || label.innerText || '').trim();
                         
-                        // Verificar si el texto contiene el label
-                        if (text === normalizedLabel || text.startsWith(normalizedLabel + ':') || text.startsWith(normalizedLabel + ' ')) {
-                            // Buscar el valor en diferentes estructuras
-                            
-                            // 1. Buscar en el siguiente hermano
-                            var nextSibling = elem.nextElementSibling;
-                            if (nextSibling) {
-                                var value = (nextSibling.textContent || nextSibling.innerText || '').trim();
-                                if (value && value !== normalizedLabel && value.length > 0) {
-                                    return value;
-                                }
-                            }
-                            
-                            // 2. Buscar en la misma fila de tabla
-                            var row = elem.closest('tr');
+                        // Normalizar para comparación (sin dos puntos, sin espacios finales)
+                        var normalizedLabel = labelTextContent.replace(/[:\\s]+$/, '').toUpperCase();
+                        var normalizedSearch = labelText.replace(/[:\\s]+$/, '').toUpperCase();
+                        
+                        // Comparación: debe coincidir exactamente o el label debe contener el texto buscado
+                        var matches = false;
+                        if (normalizedLabel === normalizedSearch) {
+                            matches = true;
+                        } else if (normalizedSearch.length > 3 && normalizedLabel.includes(normalizedSearch)) {
+                            // Solo usar includes si el texto buscado es suficientemente largo
+                            matches = true;
+                        }
+                        
+                        if (matches) {
+                            var row = label.closest('.row');
                             if (row) {
-                                var cells = row.querySelectorAll('td, th');
-                                for (var j = 0; j < cells.length; j++) {
-                                    var cellText = (cells[j].textContent || cells[j].innerText || '').trim().toUpperCase();
-                                    if (cellText === normalizedLabel || cellText.startsWith(normalizedLabel)) {
-                                        var nextCell = cells[j + 1];
-                                        if (nextCell) {
-                                            var cellValue = (nextCell.textContent || nextCell.innerText || '').trim();
-                                            if (cellValue && cellValue.length > 0) {
-                                                return cellValue;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            
-                            // 3. Buscar en el siguiente div o span
-                            var parent = elem.parentElement;
-                            if (parent) {
-                                var siblings = parent.children;
-                                var foundIndex = -1;
-                                for (var k = 0; k < siblings.length; k++) {
-                                    if (siblings[k] === elem) {
-                                        foundIndex = k;
+                                var labelDiv = label.closest('.col-xs-12, .col-md-3, .col-sm-3');
+                                
+                                // Obtener todos los divs de la fila en orden
+                                var allCols = Array.from(row.querySelectorAll('.col-xs-12, .col-md-3, .col-sm-3'));
+                                
+                                // Encontrar el índice del div que contiene el label
+                                var labelIndex = -1;
+                                for (var j = 0; j < allCols.length; j++) {
+                                    if (allCols[j] === labelDiv || allCols[j].contains(label)) {
+                                        labelIndex = j;
                                         break;
                                     }
                                 }
-                                if (foundIndex >= 0 && foundIndex < siblings.length - 1) {
-                                    var nextElem = siblings[foundIndex + 1];
-                                    var nextValue = (nextElem.textContent || nextElem.innerText || '').trim();
-                                    if (nextValue && nextValue !== normalizedLabel && nextValue.length > 0) {
-                                        return nextValue;
+                                
+                                if (labelIndex >= 0) {
+                                    // Buscar el siguiente div con 'show-grande' después del label
+                                    for (var k = labelIndex + 1; k < allCols.length; k++) {
+                                        var nextCol = allCols[k];
+                                        if (nextCol.classList.contains('show-grande')) {
+                                            var b = nextCol.querySelector('b');
+                                            if (b) {
+                                                var value = (b.textContent || b.innerText || '').trim();
+                                                // El <b> ya contiene solo el valor, sin iconos
+                                                if (value && value.length > 0) {
+                                                    return value;
+                                                }
+                                            }
+                                        }
                                     }
-                                }
-                            }
-                            
-                            // 4. Extraer del mismo elemento si contiene el valor después del label
-                            var fullText = (elem.textContent || elem.innerText || '').trim();
-                            var labelIndex = fullText.toUpperCase().indexOf(normalizedLabel);
-                            if (labelIndex >= 0) {
-                                var afterLabel = fullText.substring(labelIndex + normalizedLabel.length).trim();
-                                if (afterLabel.startsWith(':') || afterLabel.startsWith('-')) {
-                                    afterLabel = afterLabel.substring(1).trim();
-                                }
-                                if (afterLabel && afterLabel.length > 0) {
-                                    return afterLabel;
                                 }
                             }
                         }
@@ -620,40 +628,64 @@ class PortalRuntScraper:
                     return '';
                 }
                 
-                // Extraer datos principales
-                data.placa = getTextByLabel('PLACA DEL VEHÍCULO') || getTextByLabel('PLACA') || '';
-                data.numero_licencia_transito = getTextByLabel('NRO. DE LICENCIA DE TRÁNSITO') || getTextByLabel('LICENCIA DE TRANSITO') || getTextByLabel('Nro. de licencia de tránsito') || '';
-                data.estado_vehiculo = getTextByLabel('ESTADO DEL VEHÍCULO') || getTextByLabel('ESTADO') || getTextByLabel('Estado del vehículo') || '';
-                data.tipo_servicio = getTextByLabel('TIPO DE SERVICIO') || getTextByLabel('Tipo de servicio') || '';
-                data.clase_vehiculo = getTextByLabel('CLASE DE VEHÍCULO') || getTextByLabel('CLASE') || getTextByLabel('Clase de vehículo') || '';
+                // Extraer solo los campos requeridos (nombres según especificación)
+                data.placa = getValueByLabel('PLACA DEL VEHÍCULO') || getValueByLabel('PLACA') || '';
+                data.licencia_transito = getValueByLabel('Nro. de licencia de tránsito') || getValueByLabel('NRO. DE LICENCIA DE TRÁNSITO') || '';
+                data.marca = getValueByLabel('Marca') || getValueByLabel('MARCA') || '';
+                data.linea_referencia = getValueByLabel('Línea') || getValueByLabel('LÍNEA') || '';
+                data.modelo = getValueByLabel('Modelo') || getValueByLabel('MODELO') || '';
+                data.color = getValueByLabel('Color') || getValueByLabel('COLOR') || '';
+                data.cilindraje = getValueByLabel('Cilindraje') || getValueByLabel('CILINDRAJE') || '';
+                data.clase = getValueByLabel('Clase de vehículo') || getValueByLabel('CLASE DE VEHÍCULO') || '';
+                data.tipo_carroceria = getValueByLabel('Tipo de carrocería') || getValueByLabel('TIPO DE CARROCERÍA') || '';
+                data.tipo_combustible = getValueByLabel('Tipo Combustible') || getValueByLabel('TIPO COMBUSTIBLE') || '';
+                data.tipo_servicio = getValueByLabel('Tipo de servicio') || getValueByLabel('TIPO DE SERVICIO') || '';
+                data.fecha_matricula_inicial = getValueByLabel('Fecha de Matricula Inicial') || getValueByLabel('FECHA DE MATRICULA INICIAL') || '';
+                data.numero_chasis = getValueByLabel('Número de chasis') || getValueByLabel('NÚMERO DE CHASIS') || '';
+                data.numero_motor = getValueByLabel('Número de motor') || getValueByLabel('NÚMERO DE MOTOR') || '';
+                data.numero_serie = getValueByLabel('Número de serie') || getValueByLabel('NÚMERO DE SERIE') || '';
+                data.numero_vin = getValueByLabel('Número de VIN') || getValueByLabel('NÚMERO DE VIN') || '';
+                data.numero_puertas = getValueByLabel('Puertas') || getValueByLabel('PUERTAS') || '';
                 
-                // Información general del vehículo
-                data.marca = getTextByLabel('MARCA') || getTextByLabel('Marca') || '';
-                data.linea = getTextByLabel('LÍNEA') || getTextByLabel('Línea') || getTextByLabel('LINEA') || '';
-                data.modelo = getTextByLabel('MODELO') || getTextByLabel('Modelo') || getTextByLabel('Modelo (año)') || '';
-                data.color = getTextByLabel('COLOR') || getTextByLabel('Color') || '';
-                data.numero_serie = getTextByLabel('NÚMERO DE SERIE') || getTextByLabel('Número de serie') || getTextByLabel('No. Serie') || '';
-                data.numero_motor = getTextByLabel('NÚMERO DE MOTOR') || getTextByLabel('Número de motor') || getTextByLabel('No. Motor') || '';
-                data.numero_chasis = getTextByLabel('NÚMERO DE CHASIS') || getTextByLabel('Número de chasis') || getTextByLabel('No. Chasis') || '';
-                data.numero_vin = getTextByLabel('NÚMERO DE VIN') || getTextByLabel('Número de VIN') || getTextByLabel('No. VIN') || '';
-                data.cilindraje = getTextByLabel('CILINDRAJE') || getTextByLabel('Cilindraje') || '';
-                data.tipo_carroceria = getTextByLabel('TIPO DE CARROCERÍA') || getTextByLabel('Tipo de carrocería') || getTextByLabel('Tipo Carrocería') || '';
-                data.tipo_combustible = getTextByLabel('TIPO COMBUSTIBLE') || getTextByLabel('Tipo Combustible') || getTextByLabel('Tipo de Combustible') || '';
-                data.fecha_matricula_inicial = getTextByLabel('FECHA DE MATRICULA INICIAL') || getTextByLabel('Fecha de Matricula Inicial') || getTextByLabel('Fecha matricula inicial') || '';
-                data.autoridad_transito = getTextByLabel('AUTORIDAD DE TRANSITO') || getTextByLabel('Autoridad de tránsito') || getTextByLabel('Autoridad de tránsito') || '';
-                data.gravamenes_propiedad = getTextByLabel('GRAVÁMENES A LA PROPIEDAD') || getTextByLabel('Gravámenes a la propiedad') || '';
-                data.clasico_antiguo = getTextByLabel('CLÁSICO O ANTIGUO') || getTextByLabel('Clásico o Antiguo') || '';
-                data.repotenciado = getTextByLabel('REPOTENCIADO') || getTextByLabel('Repotenciado') || '';
-                data.regrabacion_motor = getTextByLabel('REGRABACIÓN MOTOR') || getTextByLabel('Regrabación motor') || '';
-                data.numero_regrabacion_motor = getTextByLabel('NRO. REGRABACIÓN MOTOR') || getTextByLabel('Nro. regrabación motor') || '';
-                data.regrabacion_chasis = getTextByLabel('REGRABACIÓN CHASIS') || getTextByLabel('Regrabación chasis') || '';
-                data.numero_regrabacion_chasis = getTextByLabel('NRO. REGRABACIÓN CHASIS') || getTextByLabel('Nro. regrabación chasis') || '';
-                data.regrabacion_serie = getTextByLabel('REGRABACIÓN SERIE') || getTextByLabel('Regrabación serie') || '';
-                data.numero_regrabacion_serie = getTextByLabel('NRO. REGRABACIÓN SERIE') || getTextByLabel('Nro. regrabación serie') || '';
-                data.regrabacion_vin = getTextByLabel('REGRABACIÓN VIN') || getTextByLabel('Regrabación VIN') || '';
-                data.numero_regrabacion_vin = getTextByLabel('NRO. REGRABACIÓN VIN') || getTextByLabel('Nro. regrabación VIN') || '';
-                data.vehiculo_ensenanza = getTextByLabel('VEHÍCULO ENSEÑANZA') || getTextByLabel('Vehículo Enseñanza') || '';
-                data.puertas = getTextByLabel('PUERTAS') || getTextByLabel('Puertas') || getTextByLabel('No. Puertas') || '';
+                // Ciudad matrícula (Autoridad de tránsito)
+                data.ciudad_matricula = getValueByLabel('Autoridad de tránsito') || getValueByLabel('AUTORIDAD DE TRANSITO') || '';
+                
+                // Campos adicionales que pueden no estar disponibles (inicializar vacíos)
+                data.categoria_producto = '';
+                data.tipo_transmision = '';
+                data.tipo_maquinaria = '';
+                data.tipo_operacion = '';
+                data.tipo_traccion = '';
+                data.numero_unico_identificacion = '';
+                data.tarjeta_registro = '';
+                data.largo = '';
+                
+                // Campos específicos para placas MC (Alto, Ancho, Largo)
+                if (esMC) {
+                    data.alto = getValueByLabel('Alto') || getValueByLabel('ALTO') || '';
+                    data.ancho = getValueByLabel('Ancho') || getValueByLabel('ANCHO') || '';
+                    data.largo = getValueByLabel('Largo') || getValueByLabel('LARGO') || '';
+                } else {
+                    data.alto = '';
+                    data.ancho = '';
+                }
+                
+                // Extraer datos del panel "Datos Técnicos del Vehículo" si existe
+                var tecnicosPanel = document.querySelector('mat-expansion-panel');
+                if (tecnicosPanel) {
+                    var panelContent = tecnicosPanel.querySelector('.mat-expansion-panel-body');
+                    if (panelContent) {
+                        // Buscar campos adicionales en este panel
+                        var capacidadCarga = getValueByLabel('Capacidad de Carga');
+                        var pesoBruto = getValueByLabel('Peso Bruto Vehicular');
+                        var capacidadPasajeros = getValueByLabel('Capacidad de Pasajeros');
+                        var capacidadPasajerosSentados = getValueByLabel('Capacidad Pasajeros Sentados');
+                        var numeroEjes = getValueByLabel('Número de ejes');
+                        
+                        // Estos campos pueden ser útiles pero no están en la lista requerida
+                        // Se pueden agregar si es necesario
+                    }
+                }
                 
                 // Limpiar valores vacíos y normalizar
                 for (var key in data) {
@@ -665,7 +697,7 @@ class PortalRuntScraper:
                 }
                 
                 return data;
-            """)
+            """, es_mc)
             
             self.vehiculo_data = vehiculo_data
             
