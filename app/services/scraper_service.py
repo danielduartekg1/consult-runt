@@ -93,7 +93,7 @@ class ScraperService:
             
             scraper.driver.get(scraper.url)
             scraper.wait_for_page_ready(timeout=5)
-            scraper.wait_for_angular_to_load(timeout=8)
+            # Barranquilla no tiene wait_for_angular_to_load, solo wait_for_page_ready
             
             if not scraper.perform_search(placa, "placa"):
                 raise Exception("Error en la búsqueda")
@@ -187,7 +187,8 @@ class ScraperService:
             scraper.wait_for_page_ready(timeout=5)
             scraper.wait_for_angular_to_load(timeout=8)
             
-            if not scraper.perform_search(placa, "placa"):
+            # Envigado perform_search solo acepta 1 argumento (placa)
+            if not scraper.perform_search(placa):
                 raise Exception("Error en la búsqueda")
             
             scraper.extract_multas_data()

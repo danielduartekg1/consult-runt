@@ -45,6 +45,10 @@ class PortalItaguiScraper:
         self.headless = headless
         self.multas_data = []
         self.tipo_consulta = tipo_consulta
+        self.angular_checked = False
+        self.angular_present = False
+        self.angular_js = False
+        self.angular_modern = False
         
     def setup_driver(self):
         """Configura el driver de Chrome con opciones optimizadas"""
@@ -242,8 +246,8 @@ class PortalItaguiScraper:
             
             # Esperar a que la página de consulta cargue completamente
             logger.info("⏳ Esperando a que la página de consulta cargue...")
-            self.wait_for_page_ready(timeout=5)
-            time.sleep(1)
+            self.wait_for_page_ready(timeout=4)
+            time.sleep(0.5)
             
             # Verificar que estamos en la página correcta buscando el campo de placa
             campo_placa_encontrado = False
@@ -456,7 +460,7 @@ class PortalItaguiScraper:
                     logger.info("✅ Resultados detectados")
                     break
                 
-                time.sleep(0.5)
+                time.sleep(0.3)
             
             return True
             
