@@ -43,6 +43,10 @@ class PortalSimitScraper:
         self.wait = None
         self.headless = headless
         self.multas_data = []
+        self.angular_checked = False
+        self.angular_present = False
+        self.angular_js = False
+        self.angular_modern = False
         
     def setup_driver(self):
         """Configura el driver de Chrome con opciones optimizadas"""
@@ -134,55 +138,78 @@ class PortalSimitScraper:
             logger.warning(f"⚠️ Error verificando página: {e}")
             return True
     
-    def wait_for_angular_to_load(self, timeout=8):
-        """
-        Espera a que AngularJS/Angular cargue completamente
-        """
+    def detect_angular_framework(self):
+        """Detecta si la página usa AngularJS o Angular moderno"""
+        if self.angular_checked:
+            return
         try:
-            logger.info("⏳ Esperando a que Angular cargue...")
-            
+            detection = self.driver.execute_script("""
+                var hasAngularJS = false;
+                try {
+                    hasAngularJS = !!(window.angular && angular.element && angular.element(document.body).injector());
+                } catch (err) {}
+                
+                var hasAngularModern = false;
+                try {
+                    hasAngularModern = !!(
+                        (window.getAllAngularRootElements && window.getAllAngularRootElements().length > 0) ||
+                        document.querySelector('[ng-version]')
+                    );
+                } catch (err2) {}
+                
+                return {
+                    angularJS: hasAngularJS,
+                    angularModern: hasAngularModern
+                };
+            """)
+            self.angular_js = bool(detection.get('angularJS'))
+            self.angular_modern = bool(detection.get('angularModern'))
+            self.angular_present = self.angular_js or self.angular_modern
+            self.angular_checked = True
+            if self.angular_present:
+                flavor = "AngularJS" if self.angular_js else "Angular moderno"
+                logger.info(f"ℹ️ Framework detectado: {flavor}")
+            else:
+                logger.info("ℹ️ No se detectó Angular; se omitirán esperas específicas.")
+        except Exception as e:
+            self.angular_checked = True
+            self.angular_present = False
+            logger.debug(f"⚠️ No se pudo detectar framework Angular: {e}")
+    
+    def wait_for_angular_to_load(self, timeout=5):
+        """Espera a que AngularJS/Angular cargue completamente"""
+        try:
+            if not self.angular_checked:
+                self.detect_angular_framework()
+            if not self.angular_present:
+                return True
             start_time = time.time()
             while time.time() - start_time < timeout:
                 try:
-                    angular_ready = self.driver.execute_script("""
-                        // Verificar AngularJS
-                        if (typeof angular !== 'undefined') {
-                            try {
-                                var injector = angular.element(document).injector();
-                                if (injector && injector.get('$http').pendingRequests.length === 0) {
-                                    return true;
-                                }
-                            } catch(e) {}
-                        }
-                        
-                        // Verificar Angular (nuevo)
-                        if (typeof ng !== 'undefined') {
-                            return true;
-                        }
-                        
-                        // Verificar que el contenido esté cargado
-                        var input = document.querySelector('input[placeholder*="identificación"], input[placeholder*="placa"]');
-                        if (input && input.offsetParent !== null) {
-                            return true;
-                        }
-                        
-                        return false;
-                    """)
-                    
+                    if self.angular_js:
+                        angular_ready = self.driver.execute_script("""
+                            return typeof angular !== 'undefined' && 
+                                   angular.element(document).injector() !== undefined;
+                        """)
+                    else:
+                        angular_ready = self.driver.execute_script("""
+                            if (window.getAllAngularRootElements && window.getAllAngularRootElements().length > 0) {
+                                var root = window.getAllAngularRootElements()[0];
+                                if (root && root.__ngContext__) { return true; }
+                            }
+                            return !!document.querySelector('[ng-version]');
+                        """)
                     if angular_ready:
-                        logger.info("✅ Angular cargado")
+                        time.sleep(0.3)
                         return True
-                    
-                    time.sleep(0.5)
                 except:
-                    time.sleep(0.5)
-            
-            logger.warning("⚠️ Timeout esperando Angular, continuando...")
-            return True
-            
+                    pass
+                time.sleep(0.25)
+            logger.warning("⚠️ Timeout esperando Angular")
+            return False
         except Exception as e:
-            logger.warning(f"⚠️ Error esperando Angular: {e}")
-            return True
+            logger.warning(f"⚠️ Error verificando Angular: {e}")
+            return False
     
     def perform_search(self, identification_number):
         """
@@ -197,9 +224,10 @@ class PortalSimitScraper:
         try:
             logger.info(f"🔍 Realizando búsqueda para: {identification_number}")
             
-            # Esperar a que Angular cargue
-            self.wait_for_angular_to_load(timeout=8)
-            time.sleep(1)
+            # Esperar a que Angular cargue (si está presente)
+            self.wait_for_angular_to_load(timeout=5)
+            if self.angular_present:
+                time.sleep(0.5)
             
             # Buscar campo de entrada (placeholder: "Número de identificación o placa del vehículo")
             logger.info("🔍 Buscando campo de entrada...")
@@ -384,10 +412,11 @@ class PortalSimitScraper:
                     logger.info("✅ Resultados detectados")
                     break
                 
-                time.sleep(0.5)
+                time.sleep(0.3)
             
-            # Esperar un poco más para que Angular procese
-            time.sleep(1)
+            # Esperar un poco más solo si Angular está presente
+            if self.angular_present:
+                time.sleep(0.5)
             
             return True
             

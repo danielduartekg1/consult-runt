@@ -45,6 +45,10 @@ class PortalBarranquillaScraper:
         self.headless = headless
         self.infracciones_data = []
         self.consulta_tipo = None  # 'placa' o 'cedula'
+        self.angular_checked = False
+        self.angular_present = False
+        self.angular_js = False
+        self.angular_modern = False
         
     def setup_driver(self):
         """Configura el driver de Chrome con opciones optimizadas"""
@@ -116,7 +120,7 @@ class PortalBarranquillaScraper:
         try:
             logger.info("⏳ Verificando que la página esté lista...")
             
-            # Espera rápida con polling cada 0.5 segundos
+            # Espera rápida con polling cada 0.3 segundos
             start_time = time.time()
             while time.time() - start_time < timeout:
                 try:
@@ -134,9 +138,9 @@ class PortalBarranquillaScraper:
                         logger.info("✅ Página lista")
                         return True
                     
-                    time.sleep(0.5)  # Polling rápido
+                    time.sleep(0.3)  # Polling optimizado
                 except:
-                    time.sleep(0.5)
+                    time.sleep(0.3)
             
             logger.warning("⚠️ Timeout esperando página, continuando...")
             return True  # Continuar de todas formas
@@ -208,7 +212,7 @@ class PortalBarranquillaScraper:
             
             # Seleccionar la pestaña correspondiente
             self.select_tab(tipo)
-            time.sleep(0.5)  # Reducido de 2 a 0.5 segundos
+            time.sleep(0.3)  # Optimizado
             
             # Buscar campo de entrada
             input_selectors = [
@@ -264,11 +268,11 @@ class PortalBarranquillaScraper:
                 element.scrollIntoView({behavior: 'smooth', block: 'center'});
             """, search_input)
             
-            time.sleep(1)
+            time.sleep(0.5)
             
             # Limpiar campo y escribir valor
             search_input.clear()
-            time.sleep(0.5)
+            time.sleep(0.3)
             
             # Escribir valor con JavaScript
             self.driver.execute_script("""
@@ -281,7 +285,7 @@ class PortalBarranquillaScraper:
             """, search_input, identification_number)
             
             logger.info(f"✅ Valor ingresado: {identification_number}")
-            time.sleep(1)
+            time.sleep(0.5)
             
             # Buscar y hacer clic en botón de consulta
             button_selectors = [
@@ -371,7 +375,7 @@ class PortalBarranquillaScraper:
                     logger.info("✅ Resultados detectados")
                     break
                 
-                time.sleep(0.5)  # Polling cada 0.5 segundos
+                time.sleep(0.3)  # Polling optimizado
             
             return True
             
