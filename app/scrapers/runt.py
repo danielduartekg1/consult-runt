@@ -641,13 +641,37 @@ class PortalRuntScraper:
     
     def extract_vehiculo_data(self):
         """
-        Extrae los datos del vehículo de la página de resultados
+        Extrae los datos del vehículo de la página de resultados, incluyendo SOAT y RTM
         
         Returns:
             bool: True si la extracción fue exitosa
         """
         try:
             logger.info("📊 Extrayendo datos del vehículo...")
+            
+            # Expandir paneles de SOAT y RTM si no están expandidos
+            try:
+                # Buscar y expandir panel SOAT
+                soat_panels = self.driver.find_elements(By.XPATH, "//mat-expansion-panel[.//mat-panel-title[contains(text(), 'Póliza SOAT')]]")
+                for panel in soat_panels:
+                    if 'mat-expanded' not in panel.get_attribute('class'):
+                        header = panel.find_element(By.CSS_SELECTOR, "mat-expansion-panel-header")
+                        self.driver.execute_script("arguments[0].click();", header)
+                        time.sleep(0.5)  # Esperar a que se expanda
+                
+                # Buscar y expandir panel RTM
+                rtm_panels = self.driver.find_elements(By.XPATH, "//mat-expansion-panel[.//mat-panel-title[contains(text(), 'revisión técnico mecánica')]]")
+                for panel in rtm_panels:
+                    if 'mat-expanded' not in panel.get_attribute('class'):
+                        header = panel.find_element(By.CSS_SELECTOR, "mat-expansion-panel-header")
+                        self.driver.execute_script("arguments[0].click();", header)
+                        time.sleep(0.5)  # Esperar a que se expanda
+                
+                # Esperar un poco más para que Angular renderice el contenido de las tablas
+                if soat_panels or rtm_panels:
+                    time.sleep(0.5)
+            except Exception as e:
+                logger.warning(f"⚠️ No se pudieron expandir los paneles: {e}")
             
             # Obtener la placa primero para determinar si es MC
             placa = self.driver.execute_script("""
@@ -783,25 +807,136 @@ class PortalRuntScraper:
                     data.ancho = '';
                 }
                 
-                // Extraer datos del panel "Datos Técnicos del Vehículo" si existe
-                var tecnicosPanel = document.querySelector('mat-expansion-panel');
-                if (tecnicosPanel) {
-                    var panelContent = tecnicosPanel.querySelector('.mat-expansion-panel-body');
-                    if (panelContent) {
-                        // Buscar campos adicionales en este panel
-                        var capacidadCarga = getValueByLabel('Capacidad de Carga');
-                        var pesoBruto = getValueByLabel('Peso Bruto Vehicular');
-                        var capacidadPasajeros = getValueByLabel('Capacidad de Pasajeros');
-                        var capacidadPasajerosSentados = getValueByLabel('Capacidad Pasajeros Sentados');
-                        var numeroEjes = getValueByLabel('Número de ejes');
-                        
-                        // Estos campos pueden ser útiles pero no están en la lista requerida
-                        // Se pueden agregar si es necesario
+                // Extraer datos SOAT (solo registros con Estado = VIGENTE)
+                data.soat = null;
+                try {
+                    // Buscar el panel de SOAT
+                    var soatPanels = Array.from(document.querySelectorAll('mat-expansion-panel'));
+                    var soatPanel = null;
+                    for (var i = 0; i < soatPanels.length; i++) {
+                        var panelTitle = soatPanels[i].querySelector('mat-panel-title');
+                        if (panelTitle && (panelTitle.textContent || panelTitle.innerText || '').includes('Póliza SOAT')) {
+                            soatPanel = soatPanels[i];
+                            break;
+                        }
                     }
+                    
+                    if (soatPanel) {
+                        // Asegurar que el panel esté expandido
+                        if (!soatPanel.classList.contains('mat-expanded')) {
+                            var header = soatPanel.querySelector('mat-expansion-panel-header');
+                            if (header) header.click();
+                        }
+                        
+                        // Buscar la tabla dentro del panel
+                        var soatTable = soatPanel.querySelector('mat-table');
+                        if (soatTable) {
+                            var soatRows = soatTable.querySelectorAll('mat-row');
+                            var soatVigentes = [];
+                            
+                            for (var r = 0; r < soatRows.length; r++) {
+                                var row = soatRows[r];
+                                // Buscar la celda de Estado
+                                var estadoCell = row.querySelector('.cdk-column-estado');
+                                if (estadoCell) {
+                                    var estadoText = (estadoCell.textContent || estadoCell.innerText || '').trim().toUpperCase();
+                                    if (estadoText.includes('VIGENTE')) {
+                                        // Extraer datos de la fila
+                                        var numSoat = row.querySelector('.cdk-column-numSoat');
+                                        var fechaIniVigencia = row.querySelector('.cdk-column-fechaIniVigencia');
+                                        var fechaFinVigencia = row.querySelector('.cdk-column-fechaFinVigencia');
+                                        var razonSocial = row.querySelector('.cdk-column-razonSocialAsegur');
+                                        var tipoTarifa = row.querySelector('.cdk-column-tipoTarifa');
+                                        
+                                        soatVigentes.push({
+                                            numero_poliza: (numSoat ? (numSoat.textContent || numSoat.innerText || '').trim() : ''),
+                                            fecha_inicio_vigencia: (fechaIniVigencia ? (fechaIniVigencia.textContent || fechaIniVigencia.innerText || '').trim() : ''),
+                                            fecha_fin_vigencia: (fechaFinVigencia ? (fechaFinVigencia.textContent || fechaFinVigencia.innerText || '').trim() : ''),
+                                            entidad_expide_soat: (razonSocial ? (razonSocial.textContent || razonSocial.innerText || '').trim() : ''),
+                                            codigo_tarifa: (tipoTarifa ? (tipoTarifa.textContent || tipoTarifa.innerText || '').trim() : '')
+                                        });
+                                    }
+                                }
+                            }
+                            
+                            if (soatVigentes.length > 0) {
+                                // Tomar el primer registro vigente (el más reciente)
+                                data.soat = soatVigentes[0];
+                            }
+                        }
+                    }
+                } catch (e) {
+                    console.log('Error extrayendo SOAT:', e);
+                }
+                
+                // Extraer datos RTM (solo registros con Vigente = SI)
+                data.rtm = null;
+                try {
+                    // Buscar el panel de RTM
+                    var rtmPanels = Array.from(document.querySelectorAll('mat-expansion-panel'));
+                    var rtmPanel = null;
+                    for (var i = 0; i < rtmPanels.length; i++) {
+                        var panelTitle = rtmPanels[i].querySelector('mat-panel-title');
+                        if (panelTitle && (panelTitle.textContent || panelTitle.innerText || '').includes('revisión técnico mecánica')) {
+                            rtmPanel = rtmPanels[i];
+                            break;
+                        }
+                    }
+                    
+                    if (rtmPanel) {
+                        // Asegurar que el panel esté expandido
+                        if (!rtmPanel.classList.contains('mat-expanded')) {
+                            var header = rtmPanel.querySelector('mat-expansion-panel-header');
+                            if (header) header.click();
+                        }
+                        
+                        // Buscar la tabla dentro del panel
+                        var rtmTable = rtmPanel.querySelector('mat-table');
+                        if (rtmTable) {
+                            var rtmRows = rtmTable.querySelectorAll('mat-row');
+                            var rtmVigentes = [];
+                            
+                            for (var r = 0; r < rtmRows.length; r++) {
+                                var row = rtmRows[r];
+                                // Buscar la celda de Vigente
+                                var vigenteCell = row.querySelector('.cdk-column-vigente');
+                                if (vigenteCell) {
+                                    var vigenteText = (vigenteCell.textContent || vigenteCell.innerText || '').trim().toUpperCase();
+                                    if (vigenteText === 'SI' || vigenteText.includes('SI')) {
+                                        // Extraer datos de la fila
+                                        var tipoRevision = row.querySelector('.cdk-column-tipoRevision');
+                                        var fechaExpedicion = row.querySelector('.cdk-column-fechaExpedicion');
+                                        var fechaVigencia = row.querySelector('.cdk-column-fechaVigencia');
+                                        var nombreCda = row.querySelector('.cdk-column-nombreCda');
+                                        var numeCerti = row.querySelector('.cdk-column-numeCerti');
+                                        
+                                        rtmVigentes.push({
+                                            tipo_revision: (tipoRevision ? (tipoRevision.textContent || tipoRevision.innerText || '').trim() : ''),
+                                            fecha_expedicion: (fechaExpedicion ? (fechaExpedicion.textContent || fechaExpedicion.innerText || '').trim() : ''),
+                                            fecha_vigencia: (fechaVigencia ? (fechaVigencia.textContent || fechaVigencia.innerText || '').trim() : ''),
+                                            cda_expide_rtm: (nombreCda ? (nombreCda.textContent || nombreCda.innerText || '').trim() : ''),
+                                            nro_certificado: (numeCerti ? (numeCerti.textContent || numeCerti.innerText || '').trim() : '')
+                                        });
+                                    }
+                                }
+                            }
+                            
+                            if (rtmVigentes.length > 0) {
+                                // Tomar el primer registro vigente (el más reciente)
+                                data.rtm = rtmVigentes[0];
+                            }
+                        }
+                    }
+                } catch (e) {
+                    console.log('Error extrayendo RTM:', e);
                 }
                 
                 // Limpiar valores vacíos y normalizar
                 for (var key in data) {
+                    if (key === 'soat' || key === 'rtm') {
+                        // Mantener null si no hay datos
+                        continue;
+                    }
                     if (data[key] === '' || data[key] === null || data[key] === undefined) {
                         data[key] = '';
                     } else {
