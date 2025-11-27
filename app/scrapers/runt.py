@@ -74,6 +74,10 @@ class PortalRuntScraper:
         self.wait = None
         self.headless = headless
         self.vehiculo_data = {}
+        self.angular_checked = False
+        self.angular_present = False
+        self.angular_js = False
+        self.angular_modern = False
         
     def setup_driver(self):
         """Configura el driver de Chrome con opciones optimizadas"""
@@ -129,14 +133,54 @@ class PortalRuntScraper:
             
             self.driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             
-            # Timeout reducido para respuesta rápida
-            self.wait = WebDriverWait(self.driver, 10)
+            # Timeout base; los elementos pesados tienen waits específicos
+            self.wait = WebDriverWait(self.driver, 15)
             
             logger.info("✅ Driver configurado correctamente")
             
         except Exception as e:
             logger.error(f"❌ Error configurando driver: {e}")
             raise
+    
+    def wait_for_element(self, locator, timeout=15, clickable=False):
+        """
+        Espera un elemento con la posibilidad de validar si es clickable.
+        """
+        wait = WebDriverWait(self.driver, timeout)
+        condition = EC.element_to_be_clickable if clickable else EC.presence_of_element_located
+        return wait.until(condition(locator))
+
+    def fill_input(self, locator, value, description, timeout=15):
+        """
+        Intenta escribir en un input, con fallback a JavaScript cuando send_keys falla.
+        """
+        try:
+            element = self.wait_for_element(locator, timeout=timeout, clickable=True)
+            element.clear()
+            element.send_keys(value)
+            return True
+        except Exception as e:
+            logger.warning(f"⚠️ No se pudo interactuar con {description} vía send_keys: {e}")
+            try:
+                element = self.wait_for_element(locator, timeout=timeout, clickable=False)
+                self.driver.execute_script("arguments[0].value = arguments[1]; arguments[0].dispatchEvent(new Event('input'))", element, value)
+                return True
+            except Exception as js_e:
+                logger.error(f"❌ Error escribiendo en {description}: {js_e}")
+                return False
+
+    def check_access_denied(self):
+        """
+        Detecta si la página devolvió un 403 o error similar en vez del aplicativo Angular.
+        """
+        try:
+            source = self.driver.page_source or ""
+            if "403 Forbidden" in source or "Error 403" in source:
+                logger.error("❌ El portal RUNT devolvió 403 Forbidden. Verifique restricciones de red o IP.")
+                return True
+        except Exception:
+            pass
+        return False
     
     def wait_for_page_ready(self, timeout=5):
         """Espera a que la página esté completamente cargada"""
@@ -154,30 +198,100 @@ class PortalRuntScraper:
         except Exception as e:
             logger.warning(f"⚠️ Error verificando estado de página: {e}")
             return False
+
+    def detect_angular_framework(self):
+        """Detecta si la página usa AngularJS o Angular moderno"""
+        if self.angular_checked:
+            return
+        try:
+            detection = self.driver.execute_script("""
+                var hasAngularJS = false;
+                try {
+                    hasAngularJS = !!(window.angular && angular.element && angular.element(document.body).injector());
+                } catch (err) {}
+                
+                var hasAngularModern = false;
+                try {
+                    hasAngularModern = !!(
+                        (window.getAllAngularRootElements && window.getAllAngularRootElements().length > 0) ||
+                        document.querySelector('[ng-version]')
+                    );
+                } catch (err2) {}
+                
+                return {
+                    angularJS: hasAngularJS,
+                    angularModern: hasAngularModern
+                };
+            """)
+            self.angular_js = bool(detection.get('angularJS'))
+            self.angular_modern = bool(detection.get('angularModern'))
+            self.angular_present = self.angular_js or self.angular_modern
+            self.angular_checked = True
+            if self.angular_present:
+                flavor = "AngularJS" if self.angular_js else "Angular moderno"
+                logger.info(f"ℹ️ Framework detectado: {flavor}")
+            else:
+                logger.info("ℹ️ No se detectó Angular; se omitirán esperas específicas.")
+        except Exception as e:
+            self.angular_checked = True
+            self.angular_present = False
+            logger.debug(f"⚠️ No se pudo detectar framework Angular: {e}")
     
-    def wait_for_angular_to_load(self, timeout=8):
+    def wait_for_angular_to_load(self, timeout=5):
         """Espera a que AngularJS/Angular cargue completamente"""
         try:
+            if not self.angular_checked:
+                self.detect_angular_framework()
+            if not self.angular_present:
+                return True
             start_time = time.time()
             while time.time() - start_time < timeout:
                 try:
-                    # Verificar que Angular esté listo
-                    angular_ready = self.driver.execute_script("""
-                        return typeof angular !== 'undefined' && 
-                               angular.element(document).injector() !== undefined;
-                    """)
+                    if self.angular_js:
+                        angular_ready = self.driver.execute_script("""
+                            return typeof angular !== 'undefined' && 
+                                   angular.element(document).injector() !== undefined;
+                        """)
+                    else:
+                        angular_ready = self.driver.execute_script("""
+                            if (window.getAllAngularRootElements && window.getAllAngularRootElements().length > 0) {
+                                var root = window.getAllAngularRootElements()[0];
+                                if (root && root.__ngContext__) { return true; }
+                            }
+                            return !!document.querySelector('[ng-version]');
+                        """)
                     if angular_ready:
                         # Esperar un poco más para que los componentes carguen
-                        time.sleep(0.5)
+                        time.sleep(0.3)
                         return True
                 except:
                     pass
-                time.sleep(0.3)
+                time.sleep(0.25)
             logger.warning("⚠️ Timeout esperando Angular")
             return False
         except Exception as e:
             logger.warning(f"⚠️ Error verificando Angular: {e}")
             return False
+
+    def wait_for_results_panel(self, timeout=15):
+        """
+        Espera a que la sección de resultados esté disponible o detecta error de captcha
+        
+        Returns:
+            str: 'success', 'captcha_error' o 'timeout'
+        """
+        start_time = time.time()
+        while time.time() - start_time < timeout:
+            if self.check_captcha_error():
+                return "captcha_error"
+            try:
+                resultados = self.driver.find_elements(By.CSS_SELECTOR, ".show-grande b")
+                if resultados:
+                    return "success"
+            except Exception:
+                pass
+            time.sleep(0.5)
+        return "timeout"
     
     def solve_captcha(self):
         """
@@ -348,24 +462,22 @@ class PortalRuntScraper:
             logger.info(f"🔍 Realizando búsqueda - Placa: {placa}, NIT: {nit}")
             
             # Esperar a que la página cargue
-            self.wait_for_page_ready(timeout=5)
-            self.wait_for_angular_to_load(timeout=8)
-            time.sleep(1)
+            self.wait_for_page_ready(timeout=4)
+            self.wait_for_angular_to_load(timeout=5)
+            time.sleep(0.5)
+
+            if self.check_access_denied():
+                raise Exception("Acceso denegado por el portal RUNT (403 Forbidden)")
             
             # Los campos de Procedencia y Consultar Por ya vienen con valores por defecto (NACIONAL y Placa y Propietario)
             # Solo necesitamos verificar que estén correctos, pero no es necesario cambiarlos
             
             # Ingresar placa (usando el formcontrolname o el ID específico)
-            try:
-                placa_input = self.wait.until(
-                    EC.presence_of_element_located((By.CSS_SELECTOR, "input[formcontrolname='placa'], input#placaField, input#mat-input-3"))
-                )
-                placa_input.clear()
-                placa_input.send_keys(placa.upper())
+            placa_locator = (By.CSS_SELECTOR, "input[formcontrolname='placa'], input#placaField, input#mat-input-3, input[formcontrolname='placaPropietario']")
+            if self.fill_input(placa_locator, placa.upper(), "el campo de placa", timeout=20):
                 logger.info(f"✅ Placa ingresada: {placa}")
-                time.sleep(0.5)
-            except Exception as e:
-                logger.error(f"❌ Error ingresando placa: {e}")
+                time.sleep(0.3)
+            else:
                 return False
             
             # Seleccionar Tipo de Documento: NIT (Angular Material mat-select)
@@ -406,16 +518,11 @@ class PortalRuntScraper:
                     logger.error("❌ No se pudo seleccionar NIT")
             
             # Ingresar NIT (usando el formcontrolname o el ID específico)
-            try:
-                nit_input = self.wait.until(
-                    EC.presence_of_element_located((By.CSS_SELECTOR, "input[formcontrolname='documento'], input#mat-input-4"))
-                )
-                nit_input.clear()
-                nit_input.send_keys(nit)
+            nit_locator = (By.CSS_SELECTOR, "input[formcontrolname='documento'], input#documentoField, input#mat-input-4")
+            if self.fill_input(nit_locator, nit, "el campo de NIT", timeout=20):
                 logger.info(f"✅ NIT ingresado: {nit}")
-                time.sleep(0.5)
-            except Exception as e:
-                logger.error(f"❌ Error ingresando NIT: {e}")
+                time.sleep(0.3)
+            else:
                 return False
             
             # Intentar resolver captcha con reintentos (máximo 3 intentos)
@@ -461,13 +568,11 @@ class PortalRuntScraper:
                     )
                     consultar_btn.click()
                     logger.info("✅ Botón de consultar presionado")
-                    time.sleep(2)
                     
-                    # Verificar si hay error de captcha
-                    if self.check_captcha_error():
+                    resultado_busqueda = self.wait_for_results_panel(timeout=15)
+                    if resultado_busqueda == "captcha_error":
                         logger.warning(f"⚠️ Captcha incorrecto en intento {attempt}")
                         if attempt < max_captcha_attempts:
-                            # Limpiar el campo de captcha y esperar un poco
                             try:
                                 captcha_input = self.driver.find_element(By.CSS_SELECTOR, "input[formcontrolname='captcha'], input#mat-input-5")
                                 captcha_input.clear()
@@ -478,10 +583,16 @@ class PortalRuntScraper:
                         else:
                             logger.error("❌ Captcha incorrecto después de 3 intentos")
                             raise CaptchaError("Captcha incorrecto después de 3 intentos")
-                    else:
-                        # No hay error, la búsqueda fue exitosa
+                    elif resultado_busqueda == "success":
                         captcha_success = True
                         break
+                    else:
+                        logger.warning(f"⚠️ Timeout esperando resultados (intento {attempt})")
+                        if attempt < max_captcha_attempts:
+                            time.sleep(1)
+                            continue
+                        else:
+                            raise CaptchaError("No se recibieron resultados después de enviar el formulario")
                         
                 except Exception as e:
                     logger.error(f"❌ Error al hacer clic en consultar: {e}")
@@ -491,18 +602,22 @@ class PortalRuntScraper:
                             var btn = document.querySelector('button[type="submit"]');
                             if (btn) btn.click();
                         """)
-                        time.sleep(2)
-                        
-                        # Verificar error de captcha
-                        if self.check_captcha_error():
+                        resultado_busqueda = self.wait_for_results_panel(timeout=12)
+                        if resultado_busqueda == "captcha_error":
                             if attempt < max_captcha_attempts:
                                 time.sleep(1)
                                 continue
                             else:
                                 raise CaptchaError("Captcha incorrecto después de 3 intentos")
-                        else:
+                        elif resultado_busqueda == "success":
                             captcha_success = True
                             break
+                        else:
+                            if attempt < max_captcha_attempts:
+                                time.sleep(1)
+                                continue
+                            else:
+                                raise CaptchaError("No se recibieron resultados después de enviar el formulario")
                     except:
                         if attempt < max_captcha_attempts:
                             time.sleep(2)
@@ -514,11 +629,9 @@ class PortalRuntScraper:
                 logger.error("❌ No se pudo completar la búsqueda después de 3 intentos de captcha")
                 raise CaptchaError("No se pudo completar la búsqueda después de 3 intentos de captcha")
             
-            # Esperar a que cargue la página de resultados
-            logger.info("⏳ Esperando resultados...")
-            time.sleep(3)
-            self.wait_for_page_ready(timeout=5)
-            self.wait_for_angular_to_load(timeout=8)
+            # Ajustar esperas finales (solo para asegurar que el DOM esté estable)
+            self.wait_for_page_ready(timeout=3)
+            self.wait_for_angular_to_load(timeout=4)
             
             return True
                 
