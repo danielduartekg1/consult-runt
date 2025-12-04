@@ -61,6 +61,11 @@ class CaptchaError(Exception):
     pass
 
 
+class NitPlacaMismatchError(Exception):
+    """Excepción personalizada para cuando el NIT no coincide con la placa"""
+    pass
+
+
 class PortalRuntScraper:
     def __init__(self, headless=False):
         """
@@ -275,15 +280,17 @@ class PortalRuntScraper:
 
     def wait_for_results_panel(self, timeout=15):
         """
-        Espera a que la sección de resultados esté disponible o detecta error de captcha
+        Espera a que la sección de resultados esté disponible o detecta errores
         
         Returns:
-            str: 'success', 'captcha_error' o 'timeout'
+            str: 'success', 'captcha_error', 'nit_placa_mismatch' o 'timeout'
         """
         start_time = time.time()
         while time.time() - start_time < timeout:
             if self.check_captcha_error():
                 return "captcha_error"
+            if self.check_nit_placa_mismatch_error():
+                return "nit_placa_mismatch"
             try:
                 resultados = self.driver.find_elements(By.CSS_SELECTOR, ".show-grande b")
                 if resultados:
@@ -447,6 +454,43 @@ class PortalRuntScraper:
         except:
             return False
     
+    def check_nit_placa_mismatch_error(self):
+        """
+        Verifica si hay un error de NIT/placa no coincidente (modal de SweetAlert2)
+        
+        Returns:
+            bool: True si hay error de NIT/placa no coincidente, False si no hay error
+        """
+        try:
+            # Buscar el modal de SweetAlert2 con el mensaje de error
+            error_modal = self.driver.find_elements(By.CSS_SELECTOR, ".swal2-popup.swal2-icon-error")
+            if error_modal:
+                error_text = error_modal[0].find_elements(By.CSS_SELECTOR, "#swal2-html-container")
+                if error_text:
+                    text = error_text[0].text
+                    # Verificar si el mensaje indica que los datos no corresponden con los propietarios activos
+                    if "no corresponden" in text.lower() and "propietarios activos" in text.lower():
+                        logger.warning(f"⚠️ Error de NIT/placa no coincidente detectado: {text}")
+                        # Cerrar el modal
+                        try:
+                            close_btn = error_modal[0].find_element(By.CSS_SELECTOR, ".swal2-confirm")
+                            close_btn.click()
+                            time.sleep(1)
+                        except:
+                            # Intentar cerrar con JavaScript
+                            self.driver.execute_script("""
+                                var modal = document.querySelector('.swal2-popup.swal2-icon-error');
+                                if (modal) {
+                                    var closeBtn = modal.querySelector('.swal2-confirm');
+                                    if (closeBtn) closeBtn.click();
+                                }
+                            """)
+                            time.sleep(1)
+                        return True
+            return False
+        except:
+            return False
+    
     def perform_search(self, placa: str, nit: str):
         """
         Realiza la búsqueda en el portal RUNT con reintentos de captcha
@@ -583,6 +627,9 @@ class PortalRuntScraper:
                         else:
                             logger.error("❌ Captcha incorrecto después de 3 intentos")
                             raise CaptchaError("Captcha incorrecto después de 3 intentos")
+                    elif resultado_busqueda == "nit_placa_mismatch":
+                        logger.error("❌ El NIT no coincide con la placa consultada")
+                        raise NitPlacaMismatchError("Los datos registrados no corresponden con los propietarios activos para el vehículo consultado.")
                     elif resultado_busqueda == "success":
                         captcha_success = True
                         break
@@ -594,6 +641,9 @@ class PortalRuntScraper:
                         else:
                             raise CaptchaError("No se recibieron resultados después de enviar el formulario")
                         
+                except NitPlacaMismatchError:
+                    # Re-lanzar inmediatamente sin reintentar
+                    raise
                 except Exception as e:
                     logger.error(f"❌ Error al hacer clic en consultar: {e}")
                     # Intentar con JavaScript como fallback
@@ -609,6 +659,9 @@ class PortalRuntScraper:
                                 continue
                             else:
                                 raise CaptchaError("Captcha incorrecto después de 3 intentos")
+                        elif resultado_busqueda == "nit_placa_mismatch":
+                            logger.error("❌ El NIT no coincide con la placa consultada")
+                            raise NitPlacaMismatchError("Los datos registrados no corresponden con los propietarios activos para el vehículo consultado.")
                         elif resultado_busqueda == "success":
                             captcha_success = True
                             break
@@ -618,6 +671,9 @@ class PortalRuntScraper:
                                 continue
                             else:
                                 raise CaptchaError("No se recibieron resultados después de enviar el formulario")
+                    except NitPlacaMismatchError:
+                        # Re-lanzar inmediatamente sin reintentar
+                        raise
                     except:
                         if attempt < max_captcha_attempts:
                             time.sleep(2)
@@ -635,6 +691,9 @@ class PortalRuntScraper:
             
             return True
                 
+        except (NitPlacaMismatchError, CaptchaError):
+            # Re-lanzar excepciones específicas para que se manejen en niveles superiores
+            raise
         except Exception as e:
             logger.error(f"❌ Error en búsqueda: {e}")
             return False
