@@ -7,7 +7,7 @@ from .barranquilla import PortalBarranquillaScraper
 from .itagui import PortalItaguiScraper
 from .envigado import PortalEnvigadoScraper
 from .simit import PortalSimitScraper
-from .runt import PortalRuntScraper, CaptchaError
+from .runt import PortalRuntScraper, CaptchaError, NitPlacaMismatchError
 
 __all__ = [
     'PortalMovilidadScraper',
@@ -17,5 +17,6 @@ __all__ = [
     'PortalSimitScraper',
     'PortalRuntScraper',
     'CaptchaError',
+    'NitPlacaMismatchError',
 ]
 

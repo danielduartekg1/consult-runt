@@ -10,7 +10,7 @@ from typing import Optional
 import logging
 
 from app.services.scraper_service import ScraperService
-from app.scrapers import CaptchaError
+from app.scrapers import CaptchaError, NitPlacaMismatchError
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +141,16 @@ async def consultar_runt(
                 "error": "captcha_error",
                 "message": str(e),
                 "description": "No se pudo resolver el captcha después de múltiples intentos. Por favor, intente nuevamente."
+            }
+        )
+    except NitPlacaMismatchError as e:
+        logger.error(f"❌ Error de NIT/placa no coincidente en RUNT: {e}")
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "nit_placa_mismatch",
+                "message": str(e),
+                "description": "Los datos registrados no corresponden con los propietarios activos para el vehículo consultado. Verifique que el NIT y la placa sean correctos."
             }
         )
     except Exception as e:

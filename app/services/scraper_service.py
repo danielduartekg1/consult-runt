@@ -15,7 +15,8 @@ from app.scrapers import (
     PortalEnvigadoScraper,
     PortalSimitScraper,
     PortalRuntScraper,
-    CaptchaError
+    CaptchaError,
+    NitPlacaMismatchError
 )
 
 logger = logging.getLogger(__name__)
@@ -295,6 +296,10 @@ class ScraperService:
             }
         except CaptchaError as e:
             logger.error(f"❌ Error de captcha en scraper RUNT: {e}")
+            # Re-lanzar la excepción para que el controlador la maneje
+            raise
+        except NitPlacaMismatchError as e:
+            logger.error(f"❌ Error de NIT/placa no coincidente en scraper RUNT: {e}")
             # Re-lanzar la excepción para que el controlador la maneje
             raise
         except Exception as e:
