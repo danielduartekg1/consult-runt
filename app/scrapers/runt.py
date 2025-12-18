@@ -708,7 +708,7 @@ class PortalRuntScraper:
         try:
             logger.info("📊 Extrayendo datos del vehículo...")
             
-            # Expandir paneles de SOAT y RTM si no están expandidos
+            # Expandir paneles de SOAT, RTM y Datos Técnicos si no están expandidos
             try:
                 # Buscar y expandir panel SOAT
                 soat_panels = self.driver.find_elements(By.XPATH, "//mat-expansion-panel[.//mat-panel-title[contains(text(), 'Póliza SOAT')]]")
@@ -726,8 +726,16 @@ class PortalRuntScraper:
                         self.driver.execute_script("arguments[0].click();", header)
                         time.sleep(0.5)  # Esperar a que se expanda
                 
+                # Buscar y expandir panel "Datos Técnicos de la maquinaria"
+                datos_tecnicos_panels = self.driver.find_elements(By.XPATH, "//mat-expansion-panel[.//mat-panel-title[contains(text(), 'Datos Técnicos')]]")
+                for panel in datos_tecnicos_panels:
+                    if 'mat-expanded' not in panel.get_attribute('class'):
+                        header = panel.find_element(By.CSS_SELECTOR, "mat-expansion-panel-header")
+                        self.driver.execute_script("arguments[0].click();", header)
+                        time.sleep(0.5)  # Esperar a que se expanda
+                
                 # Esperar un poco más para que Angular renderice el contenido de las tablas
-                if soat_panels or rtm_panels:
+                if soat_panels or rtm_panels or datos_tecnicos_panels:
                     time.sleep(0.5)
             except Exception as e:
                 logger.warning(f"⚠️ No se pudieron expandir los paneles: {e}")
@@ -897,22 +905,25 @@ class PortalRuntScraper:
                 // Campos adicionales que pueden no estar disponibles (inicializar vacíos)
                 data.categoria_producto = '';
                 data.tipo_transmision = '';
-                data.tipo_maquinaria = '';
                 data.tipo_operacion = '';
                 data.tipo_traccion = '';
                 data.numero_unico_identificacion = '';
-                data.tarjeta_registro = '';
-                data.largo = '';
                 
-                // Campos específicos para placas MC (Alto, Ancho, Largo)
-                if (esMC) {
-                    data.alto = getValueByLabel('Alto') || getValueByLabel('ALTO') || '';
-                    data.ancho = getValueByLabel('Ancho') || getValueByLabel('ANCHO') || '';
-                    data.largo = getValueByLabel('Largo') || getValueByLabel('LARGO') || '';
-                } else {
-                    data.alto = '';
-                    data.ancho = '';
-                }
+                // Extraer Tarjeta de Registro
+                data.tarjeta_registro = getValueByLabel('Tarjeta de Registro') || getValueByLabel('TARJETA DE REGISTRO') || '';
+                
+                // Extraer Tipo Maquinaria
+                data.tipo_maquinaria = getValueByLabel('Tipo Maquinaria') || getValueByLabel('TIPO MAQUINARIA') || '';
+                
+                // Extraer Rodaje y Peso del panel "Datos Técnicos de la maquinaria"
+                data.rodaje = getValueByLabel('Rodaje') || getValueByLabel('RODAJE') || '';
+                data.peso = getValueByLabel('Peso') || getValueByLabel('PESO') || '';
+                
+                // Extraer Alto, Ancho, Largo siempre que estén disponibles (no solo para placas MC)
+                // Estos campos pueden estar en el panel "Datos Técnicos de la maquinaria"
+                data.alto = getValueByLabel('Alto') || getValueByLabel('ALTO') || '';
+                data.ancho = getValueByLabel('Ancho') || getValueByLabel('ANCHO') || '';
+                data.largo = getValueByLabel('Largo') || getValueByLabel('LARGO') || '';
                 
                 // Extraer datos SOAT (solo registros con Estado = VIGENTE)
                 data.soat = null;
