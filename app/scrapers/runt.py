@@ -839,8 +839,56 @@ class PortalRuntScraper:
                 data.fecha_matricula_inicial = getValueByLabel('Fecha de Matricula Inicial') || getValueByLabel('FECHA DE MATRICULA INICIAL') || '';
                 data.numero_chasis = getValueByLabel('Número de chasis') || getValueByLabel('NÚMERO DE CHASIS') || '';
                 data.numero_motor = getValueByLabel('Número de motor') || getValueByLabel('NÚMERO DE MOTOR') || '';
-                data.numero_serie = getValueByLabel('Número de serie') || getValueByLabel('NÚMERO DE SERIE') || '';
+                
+                // Extraer número de serie de forma específica - NO usar número de motor como fallback
+                // Buscar directamente el label "Número de serie" y extraer solo su valor asociado
+                var numeroSerie = '';
+                var serieLabels = document.querySelectorAll('label');
+                for (var s = 0; s < serieLabels.length; s++) {
+                    var serieLabel = serieLabels[s];
+                    var serieLabelText = (serieLabel.textContent || serieLabel.innerText || '').trim().toUpperCase();
+                    if (serieLabelText.includes('NÚMERO DE SERIE') && !serieLabelText.includes('MOTOR')) {
+                        var serieRow = serieLabel.closest('.row');
+                        if (serieRow) {
+                            var serieLabelDiv = serieLabel.closest('.col-xs-12, .col-md-3, .col-sm-3');
+                            var serieAllCols = Array.from(serieRow.querySelectorAll('.col-xs-12, .col-md-3, .col-sm-3'));
+                            var serieLabelIndex = -1;
+                            for (var si = 0; si < serieAllCols.length; si++) {
+                                if (serieAllCols[si] === serieLabelDiv || serieAllCols[si].contains(serieLabel)) {
+                                    serieLabelIndex = si;
+                                    break;
+                                }
+                            }
+                            if (serieLabelIndex >= 0) {
+                                // Buscar SOLO el siguiente div show-grande inmediatamente después del label de serie
+                                for (var sk = serieLabelIndex + 1; sk < serieAllCols.length; sk++) {
+                                    var serieNextCol = serieAllCols[sk];
+                                    if (serieNextCol.classList.contains('show-grande')) {
+                                        var serieB = serieNextCol.querySelector('b');
+                                        if (serieB) {
+                                            var serieValue = (serieB.textContent || serieB.innerText || '').trim();
+                                            // Si encontramos el div correcto, usar su valor (aunque esté vacío)
+                                            numeroSerie = serieValue;
+                                            break;
+                                        }
+                                    }
+                                    // Si encontramos otro label antes del siguiente show-grande, detener la búsqueda
+                                    if (serieNextCol.querySelector('label')) {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        break; // Solo procesar el primer label que coincida
+                    }
+                }
+                // Asignar número de serie solo si tiene valor, nunca usar número de motor
+                data.numero_serie = (numeroSerie && numeroSerie.trim().length > 0) ? numeroSerie : '';
+                
                 data.numero_vin = getValueByLabel('Número de VIN') || getValueByLabel('NÚMERO DE VIN') || '';
+                
+                // Extraer Estado del vehículo
+                data.estado_vehiculo = getValueByLabel('Estado del vehículo') || getValueByLabel('ESTADO DEL VEHÍCULO') || '';
                 data.numero_puertas = getValueByLabel('Puertas') || getValueByLabel('PUERTAS') || '';
                 
                 // Ciudad matrícula (Autoridad de tránsito)
