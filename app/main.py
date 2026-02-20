@@ -47,7 +47,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:4200",
-        "http://127.0.0.1:4200"
+        "http://127.0.0.1:4200",
+        "https://front-cosult-api-809652950291.us-central1.run.app"
     ],
     allow_credentials=True,
     allow_methods=["*"],
