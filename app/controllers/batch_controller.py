@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Controlador para endpoints de procesamiento batch
+"""
+
+from fastapi import APIRouter, HTTPException, Query, BackgroundTasks, Body
+from fastapi.responses import JSONResponse
+from typing import Optional, List, Dict, Any
+import logging
+
+from app.services.batch_processor_service import BatchProcessorService
+from app.services.process_service import ProcessService
+from app.repositories import RecordRepository
+from app.models.request_models import ProcessResponse, RecordResponse
+from app.models.process_models import ProcessStatus
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/processes", tags=["batch"])
+
+batch_processor = BatchProcessorService()
+process_service = ProcessService()
+record_repo = RecordRepository()
+
+
+@router.post("/{process_id}/start", response_model=ProcessResponse)
+async def start_process(
+    process_id: str,
+    background_tasks: BackgroundTasks
+):
+    """
+    Inicia el procesamiento de un proceso masivo en segundo plano.
+    
+    El procesamiento se ejecuta de forma asíncrona y no bloquea la respuesta.
+    Puedes consultar el estado del proceso usando el endpoint /status.
+    
+    - **process_id**: ID del proceso a procesar
+    """
+    try:
+        logger.info(f"🚀 Iniciando procesamiento para proceso: {process_id}")
+        
+        # Validar y preparar el proceso
+        process = await batch_processor.start_process(process_id)
+        
+        # Agregar tarea en segundo plano para procesar los registros
+        background_tasks.add_task(
+            batch_processor.process_records_background,
+            process_id
+        )
+        
+        logger.info(f"✅ Procesamiento iniciado en segundo plano para proceso: {process_id}")
+        
+        return ProcessResponse(
+            id=process['id'],
+            type=process['type'],
+            fileName=process['fileName'],
+            totalRecords=process['totalRecords'],
+            processedRecords=process['processedRecords'],
+            pendingRecords=process['pendingRecords'],
+            errorRecords=process['errorRecords'],
+            status=ProcessStatus(process['status']),
+            startDate=process['startDate'],
+            endDate=process.get('endDate'),
+            zohoAccountId=process.get('zohoAccountId')
+        )
+        
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"❌ Error iniciando proceso {process_id}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error al iniciar procesamiento: {str(e)}"
+        )
+
+
+@router.get("/{process_id}/status", response_model=ProcessResponse)
+async def get_process_status(process_id: str):
+    """
+    Obtiene el estado actual de un proceso.
+    
+    - **process_id**: ID del proceso
+    """
+    try:
+        process = process_service.get_process(process_id)
+        
+        return ProcessResponse(
+            id=process['id'],
+            type=process['type'],
+            fileName=process['fileName'],
+            totalRecords=process['totalRecords'],
+            processedRecords=process['processedRecords'],
+            pendingRecords=process['pendingRecords'],
+            errorRecords=process['errorRecords'],
+            status=ProcessStatus(process['status']),
+            startDate=process['startDate'],
+            endDate=process.get('endDate'),
+            zohoAccountId=process.get('zohoAccountId')
+        )
+        
+    except ValueError as e:
+        raise HTTPException(
+            status_code=404,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"❌ Error obteniendo estado del proceso {process_id}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error al obtener estado: {str(e)}"
+        )
+
+
+@router.get("/{process_id}/records", response_model=List[RecordResponse])
+async def get_process_records(
+    process_id: str,
+    status: Optional[ProcessStatus] = Query(None, description="Filtrar por estado"),
+    limit: Optional[int] = Query(50, description="Límite de resultados"),
+    offset: int = Query(0, description="Offset para paginación")
+):
+    """
+    Obtiene los registros de un proceso con paginación.
+    
+    - **process_id**: ID del proceso
+    - **status**: Filtrar por estado (opcional)
+    - **limit**: Límite de resultados (default: 50)
+    - **offset**: Offset para paginación (default: 0)
+    """
+    try:
+        # Verificar que el proceso existe
+        process = process_service.get_process(process_id)
+        
+        # Obtener registros
+        records = record_repo.get_records(
+            process_id,
+            status=status,
+            limit=limit,
+            offset=offset
+        )
+        
+        return [
+            RecordResponse(
+                id=r['id'],
+                row=r['row'],
+                placa=r['placa'],
+                nit=r.get('nit'),
+                municipalidad=r.get('municipalidad'),
+                activo=r['activo'],
+                status=ProcessStatus(r['status']),
+                errorMessage=r.get('errorMessage'),
+                processedAt=r.get('processedAt'),
+                rawResponse=r.get('rawResponse')
+            )
+            for r in records
+        ]
+        
+    except ValueError as e:
+        raise HTTPException(
+            status_code=404,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"❌ Error obteniendo registros del proceso {process_id}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error al obtener registros: {str(e)}"
+        )
+
+
+@router.put("/{process_id}/records/{record_id}", response_model=Dict[str, Any])
+async def update_record(
+    process_id: str,
+    record_id: str,
+    updates: Dict[str, Any]
+):
+    """
+    Actualiza un registro individual de un proceso.
+    
+    - **process_id**: ID del proceso
+    - **record_id**: ID del registro
+    - **updates**: Campos a actualizar (placa, nit, etc.)
+    """
+    try:
+        # Verificar que el proceso existe
+        process = process_service.get_process(process_id)
+        if not process:
+            raise HTTPException(status_code=404, detail="Proceso no encontrado")
+        
+        # Verificar que el registro existe
+        record = record_repo.get_record(process_id, record_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Registro no encontrado")
+        
+        # Normalizar NIT si está presente
+        if 'nit' in updates and updates['nit']:
+            # Remover caracteres no numéricos del NIT
+            updates['nit'] = ''.join(filter(str.isdigit, str(updates['nit'])))
+        
+        # Normalizar placa si está presente
+        if 'placa' in updates and updates['placa']:
+            updates['placa'] = str(updates['placa']).upper().strip()
+        
+        # Actualizar el registro
+        record_repo.update_record(process_id, record_id, updates)
+        
+        # Obtener el registro actualizado
+        updated_record = record_repo.get_record(process_id, record_id)
+        
+        return {
+            "success": True,
+            "record": updated_record
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Error actualizando registro {record_id}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error al actualizar registro: {str(e)}"
+        )
+
+
+@router.post("/{process_id}/records/{record_id}/restart", response_model=Dict[str, Any])
+async def restart_record(
+    process_id: str,
+    record_id: str,
+    background_tasks: BackgroundTasks
+):
+    """
+    Reinicia el procesamiento de un registro individual.
+    Cambia el estado del registro a PENDIENTE y lo marca para reprocesamiento.
+    
+    - **process_id**: ID del proceso
+    - **record_id**: ID del registro
+    """
+    try:
+        # Verificar que el proceso existe
+        process = process_service.get_process(process_id)
+        if not process:
+            raise HTTPException(status_code=404, detail="Proceso no encontrado")
+        
+        # Verificar que el registro existe
+        record = record_repo.get_record(process_id, record_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Registro no encontrado")
+        
+        # Resetear el registro a PENDIENTE
+        record_repo.update_record(
+            process_id,
+            record_id,
+            {
+                'status': ProcessStatus.PENDIENTE.value,
+                'errorMessage': None,
+                'processedAt': None
+            }
+        )
+        
+        # Si el proceso está en OK o ERROR, iniciarlo automáticamente en background
+        if process.get('status') in [ProcessStatus.OK.value, ProcessStatus.ERROR.value]:
+            # Iniciar el proceso para que procese el registro pendiente
+            background_tasks.add_task(batch_processor.start_process, process_id)
+        
+        return {
+            "success": True,
+            "message": "Registro reiniciado correctamente"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Error reiniciando registro {record_id}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error al reiniciar registro: {str(e)}"
+        )

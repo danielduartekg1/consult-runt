@@ -1,11 +1,33 @@
+# Web Scraping
 selenium==4.15.2
 webdriver-manager==4.0.1
 requests==2.31.0
 beautifulsoup4==4.12.2
 lxml==4.9.3
+
+# FastAPI y servidor
 fastapi==0.104.1
 uvicorn[standard]==0.24.0
 pydantic==2.5.0
+python-multipart==0.0.6
+
+# Procesamiento de imágenes y OCR
 Pillow==10.1.0
 numpy==1.26.2
 pytesseract==0.3.10
+
+# Firebase/Firestore
+google-cloud-firestore==2.13.1
+firebase-admin==6.2.0
+
+# Autenticación y seguridad
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.1.2
+google-auth==2.27.0
+
+# Validación
+email-validator==2.3.0
+
+# Variables de entorno desde .env
+python-dotenv==1.0.0

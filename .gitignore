@@ -49,3 +49,14 @@ Thumbs.db
 
 # ChromeDriver cache
 .wdm/
+
+# Environment (secretos locales)
+.env
+.env.local
+.env.*.local
+
+# Firebase credentials
+credentials/
+firebase-service-account.json
+*.json
+!requirements.txt

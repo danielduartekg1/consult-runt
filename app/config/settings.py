@@ -27,3 +27,15 @@ API_TITLE = "API de Consulta de Multas y Comparendos"
 API_DESCRIPTION = "API para consultar multas y comparendos en diferentes portales de movilidad"
 API_VERSION = "1.0.0"
 
+# Configuración de Firebase/Firestore
+# Ruta al archivo de credenciales (relativa desde la raíz del proyecto)
+# 
+# El sistema buscará las credenciales en este orden de prioridad:
+# 1. Variable de entorno GOOGLE_APPLICATION_CREDENTIALS (estándar de Google Cloud)
+# 2. Variable de entorno FIREBASE_CREDENTIALS_PATH (custom)
+# 3. Esta configuración (FIREBASE_CREDENTIALS_PATH) - se resuelve desde la raíz del proyecto
+# 4. Archivo por defecto: credentials/firebase-service-account.json
+#
+# Recomendación: Dejar el archivo en credentials/firebase-service-account.json (ubicación por defecto)
+# No es necesario configurar nada adicional si el archivo está en esa ubicación.
+FIREBASE_CREDENTIALS_PATH = "credentials/firebase-service-account.json"
