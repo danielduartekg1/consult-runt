@@ -69,5 +69,5 @@ EXPOSE 8080
 # Comando para ejecutar la aplicación
 # Cloud Run inyecta la variable PORT automáticamente
 # Usar formato JSON para manejo correcto de señales del sistema
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
 
