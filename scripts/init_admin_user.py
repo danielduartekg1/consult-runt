@@ -33,10 +33,10 @@ def init_admin_user():
         
         # Crear usuario administrador
         admin_data = UserCreate(
-            username="admin",
+            username="admin.rentandes",
             email="admin@rentandes.com",
             fullName="Administrador Principal",
-            password="admin123",
+            password="18hRzCPK$p@K",
             role=UserRole.ADMIN,
             active=True
         )
@@ -46,7 +46,6 @@ def init_admin_user():
         logger.info(f"✅ Usuario administrador creado exitosamente:")
         logger.info(f"   Username: {admin_user['username']}")
         logger.info(f"   Email: {admin_user['email']}")
-        logger.info(f"   Password: admin123 (cambiar después del primer login)")
         
     except Exception as e:
         logger.error(f"❌ Error creando usuario administrador: {e}")
