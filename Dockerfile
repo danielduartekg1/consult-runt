@@ -63,12 +63,9 @@ RUN pip install --no-cache-dir --upgrade pip \
 # Copiar el código de la aplicación
 COPY . .
 
-# Script de arranque que lee PORT (Cloud Run inyecta PORT=8080)
-RUN chmod +x /app/start.sh
-
-# Exponer el puerto (Cloud Run usa la variable PORT)
+# Exponer el puerto (Cloud Run inyecta PORT=8080; en local se puede definir en .env)
 EXPOSE 8080
 
-# Arranque: start.sh expande PORT correctamente en el shell
-CMD ["/app/start.sh"]
+# Arranque: run.py carga .env y lee PORT (desde .env o desde Cloud Run)
+CMD ["python", "run.py"]
 
