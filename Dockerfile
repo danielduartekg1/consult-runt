@@ -63,11 +63,12 @@ RUN pip install --no-cache-dir --upgrade pip \
 # Copiar el código de la aplicación
 COPY . .
 
+# Script de arranque que lee PORT (Cloud Run inyecta PORT=8080)
+RUN chmod +x /app/start.sh
+
 # Exponer el puerto (Cloud Run usa la variable PORT)
 EXPOSE 8080
 
-# Comando para ejecutar la aplicación
-# Cloud Run inyecta la variable PORT automáticamente
-# Usar formato JSON para manejo correcto de señales del sistema
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1"]
+# Arranque: start.sh expande PORT correctamente en el shell
+CMD ["/app/start.sh"]
 
