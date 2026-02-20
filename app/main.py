@@ -11,7 +11,6 @@ Autor: Benjamin Montes
 Fecha: Enero 2025
 """
 
-from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -20,7 +19,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
 import logging
 
-from app.startup import ensure_default_admin_if_no_users
 from app.controllers import (
     consulta_router,
     process_router,
@@ -38,21 +36,11 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Ejecuta tareas al arrancar y al cerrar la aplicación."""
-    # Arranque: crear usuario admin por defecto si no existe ningún usuario
-    ensure_default_admin_if_no_users()
-    yield
-    # Cierre (opcional): limpieza si hiciera falta
-
-
 # Crear aplicación FastAPI
 app = FastAPI(
     title="API de Consulta de Multas y Comparendos",
     description="API para consultar multas y comparendos en diferentes portales de movilidad",
     version="1.0.0",
-    lifespan=lifespan,
 )
 
 # Configurar CORS

@@ -63,9 +63,11 @@ RUN pip install --no-cache-dir --upgrade pip \
 # Copiar el código de la aplicación
 COPY . .
 
+# Entrypoint: ejecuta init_admin_user (solo crea admin si no hay usuarios) y luego la API
+RUN chmod +x /app/docker-entrypoint.sh
+
 # Exponer el puerto (Cloud Run inyecta PORT=8080; en local se puede definir en .env)
 EXPOSE 8080
 
-# Arranque: run.py carga .env y lee PORT (desde .env o desde Cloud Run)
-CMD ["python", "run.py"]
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
 
