@@ -16,11 +16,20 @@ FIRESTORE_COLLECTION_ZOHO_CONFIG = "zoho_config"
 
 
 class ZohoConfigRepository:
-    """Repositorio para CRUD de configuración Zoho en Firestore"""
+    """Repositorio para CRUD de configuración Zoho en Firestore. Firestore se conecta de forma perezosa al primer uso."""
 
     def __init__(self):
-        self.db = get_firestore_client()
-        self.collection = self.db.collection(FIRESTORE_COLLECTION_ZOHO_CONFIG)
+        self._db = None
+
+    @property
+    def db(self):
+        if self._db is None:
+            self._db = get_firestore_client()
+        return self._db
+
+    @property
+    def collection(self):
+        return self.db.collection(FIRESTORE_COLLECTION_ZOHO_CONFIG)
 
     def create(self, data: Dict[str, Any], doc_id: Optional[str] = None) -> str:
         """Crea un documento. Si se pasa doc_id se usa como ID."""

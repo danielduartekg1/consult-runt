@@ -18,11 +18,20 @@ logger = logging.getLogger(__name__)
 
 
 class ProcessRepository:
-    """Repositorio para operaciones CRUD de procesos en Firestore"""
-    
+    """Repositorio para operaciones CRUD de procesos en Firestore. Firestore se conecta de forma perezosa al primer uso."""
+
     def __init__(self):
-        self.db = get_firestore_client()
-        self.collection = self.db.collection(FIRESTORE_COLLECTION_PROCESSES)
+        self._db = None
+
+    @property
+    def db(self):
+        if self._db is None:
+            self._db = get_firestore_client()
+        return self._db
+
+    @property
+    def collection(self):
+        return self.db.collection(FIRESTORE_COLLECTION_PROCESSES)
     
     def create_process(self, process_data: Dict[str, Any]) -> str:
         """

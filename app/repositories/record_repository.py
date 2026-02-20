@@ -17,11 +17,17 @@ logger = logging.getLogger(__name__)
 
 
 class RecordRepository:
-    """Repositorio para operaciones CRUD de registros en Firestore"""
-    
+    """Repositorio para operaciones CRUD de registros en Firestore. Firestore se conecta de forma perezosa al primer uso."""
+
     def __init__(self):
-        self.db = get_firestore_client()
-    
+        self._db = None
+
+    @property
+    def db(self):
+        if self._db is None:
+            self._db = get_firestore_client()
+        return self._db
+
     def _get_records_collection(self, process_id: str):
         """Obtiene la referencia a la subcolección de registros"""
         return (
