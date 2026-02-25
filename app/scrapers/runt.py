@@ -85,12 +85,15 @@ class PortalRuntScraper:
         self.angular_modern = False
         
     def setup_driver(self):
-        """Configura el driver de Chrome con opciones optimizadas"""
+        """Configura el driver de Chrome con opciones optimizadas (incl. Cloud Run)"""
         try:
+            import os
+            
             chrome_options = Options()
             
+            # Headless: en Chrome 109+ usar --headless=new para evitar "session not created / unable to connect to renderer"
             if self.headless:
-                chrome_options.add_argument("--headless")
+                chrome_options.add_argument("--headless=new")
             
             # Opciones esenciales para Cloud Run y contenedores
             chrome_options.add_argument("--no-sandbox")
@@ -103,13 +106,26 @@ class PortalRuntScraper:
             chrome_options.add_argument("--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
             chrome_options.add_argument("--ignore-certificate-errors")
             chrome_options.add_argument("--disable-blink-features=AutomationControlled")
+            # Estabilidad en contenedores (Cloud Run)
+            chrome_options.add_argument("--no-zygote")
+            chrome_options.add_argument("--disable-backgrounding-occluded-windows")
+            chrome_options.add_argument("--disable-renderer-backgrounding")
             
             chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
             chrome_options.add_experimental_option('useAutomationExtension', False)
             
+            # En Cloud Run/contenedor: usar binario de Chrome del sistema (evita "session not created")
+            in_container = os.getenv("K_SERVICE") or os.path.exists("/.dockerenv")
+            chrome_binaries = ["/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/usr/bin/chromium"]
+            if in_container:
+                for binary in chrome_binaries:
+                    if os.path.isfile(binary) and os.access(binary, os.X_OK):
+                        chrome_options.binary_location = binary
+                        logger.info(f"ℹ️ Usando Chrome en contenedor: {binary}")
+                        break
+            
             # Usar webdriver-manager para manejar ChromeDriver automáticamente
             try:
-                import os
                 driver_path = ChromeDriverManager().install()
                 
                 if 'THIRD_PARTY' in driver_path or 'NOTICES' in driver_path or not os.access(driver_path, os.X_OK):
