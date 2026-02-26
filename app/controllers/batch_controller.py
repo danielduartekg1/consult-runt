@@ -105,10 +105,11 @@ async def cancel_process(process_id: str):
         )
         
     except ValueError as e:
-        raise HTTPException(
-            status_code=400,
-            detail=str(e)
-        )
+        msg = str(e)
+        # "Proceso X no encontrado" -> 404; resto (estado no cancelable, etc.) -> 400
+        if "no encontrado" in msg.lower():
+            raise HTTPException(status_code=404, detail=msg)
+        raise HTTPException(status_code=400, detail=msg)
     except Exception as e:
         logger.error(f"❌ Error cancelando proceso {process_id}: {e}")
         raise HTTPException(

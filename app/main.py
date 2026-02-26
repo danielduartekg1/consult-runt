@@ -56,12 +56,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Incluir routers
+# Incluir routers (batch antes que process para que /processes/{id}/cancel, etc. matcheen antes que /processes/{id})
 app.include_router(auth_router)      # Endpoints de autenticación
 app.include_router(user_router)       # Endpoints de usuarios
 app.include_router(consulta_router)   # Endpoints de consulta individual
-app.include_router(process_router)    # Endpoints de procesos masivos
-app.include_router(batch_router)     # Endpoints de procesamiento batch
+app.include_router(batch_router)      # Procesamiento batch: /processes/{id}/cancel, /start, /status, etc.
+app.include_router(process_router)    # Procesos masivos: upload, list, get
 app.include_router(runt_records_router)  # Endpoints de registros RUNT procesados
 app.include_router(comparendo_records_router)  # Endpoints de registros de Comparendos procesados
 app.include_router(zoho_config_router)         # Configuración Zoho OAuth (/orgTk)
