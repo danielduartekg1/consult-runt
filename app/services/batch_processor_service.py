@@ -283,15 +283,15 @@ class BatchProcessorService:
             self._update_process_counters(process_id)
             
             # Obtener estado final del proceso
-                final_process = self.process_repo.get_process(process_id)
-                if final_process:
-                    # Si el usuario canceló el proceso, respetar ese estado
-                    if final_process.get("status") == ProcessStatus.CANCELADO.value:
-                        logger.info(
-                            "🛑 Proceso %s ya estaba en estado CANCELADO al finalizar el procesamiento parcial",
-                            process_id,
-                        )
-                        return
+            final_process = self.process_repo.get_process(process_id)
+            if final_process:
+                # Si el usuario canceló el proceso, respetar ese estado
+                if final_process.get("status") == ProcessStatus.CANCELADO.value:
+                    logger.info(
+                        "🛑 Proceso %s ya estaba en estado CANCELADO al finalizar el procesamiento parcial",
+                        process_id,
+                    )
+                    return
                 final_error_count = final_process.get('errorRecords', 0)
                 final_processed_count = final_process.get('processedRecords', 0)
                 
