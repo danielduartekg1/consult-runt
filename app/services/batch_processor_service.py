@@ -29,6 +29,40 @@ class BatchProcessorService:
         self.record_repo = RecordRepository()
         self.scraper_service = ScraperService()
     
+    def cancel_process(self, process_id: str) -> Dict[str, Any]:
+        """
+        Marca un proceso como CANCELADO.
+        
+        No mata el hilo/loop directamente, pero el procesamiento en curso
+        consulta periódicamente el estado y se detiene si detecta CANCELADO.
+        
+        Args:
+            process_id: ID del proceso a cancelar
+        
+        Returns:
+            Dict con el estado actualizado del proceso
+        """
+        process = self.process_repo.get_process(process_id)
+        if not process:
+            raise ValueError(f"Proceso {process_id} no encontrado")
+        
+        current_status = process.get("status")
+        if current_status not in [ProcessStatus.PENDIENTE.value, ProcessStatus.PROCESANDO.value]:
+            raise ValueError(
+                f"El proceso {process_id} está en estado {current_status}. "
+                f"Solo se pueden cancelar procesos en estado PENDIENTE o PROCESANDO."
+            )
+        
+        self.process_repo.update_process(
+            process_id,
+            {
+                "status": ProcessStatus.CANCELADO.value,
+                "endDate": datetime.now(),
+            },
+        )
+        logger.info("🛑 Proceso %s marcado como CANCELADO por el usuario", process_id)
+        return self.process_repo.get_process(process_id)
+    
     async def start_process(self, process_id: str) -> Dict[str, Any]:
         """
         Inicia el procesamiento de un proceso masivo.
@@ -62,10 +96,10 @@ class BatchProcessorService:
                 # Si no hay registros pendientes, permitir reiniciar
                 logger.info(f"⚠️ Reiniciando proceso {process_id} que estaba en PROCESANDO sin registros pendientes")
             
-            elif current_status not in [ProcessStatus.PENDIENTE.value, ProcessStatus.ERROR.value, ProcessStatus.OK.value]:
+            elif current_status not in [ProcessStatus.PENDIENTE.value, ProcessStatus.ERROR.value, ProcessStatus.OK.value, ProcessStatus.CANCELADO.value]:
                 raise ValueError(
                     f"El proceso {process_id} está en estado {current_status}. "
-                    f"Solo se pueden reiniciar procesos en estado PENDIENTE, ERROR o OK."
+                    f"Solo se pueden reiniciar procesos en estado PENDIENTE, ERROR, OK o CANCELADO."
                 )
             
             # Si el proceso está en ERROR o OK, resetear registros pendientes para reprocesar
@@ -191,6 +225,15 @@ class BatchProcessorService:
             
             # Procesar registro por registro
             for index, record in enumerate(records, 1):
+                # Comprobar si el proceso fue cancelado por el usuario
+                current = self.process_repo.get_process(process_id)
+                if current and current.get("status") == ProcessStatus.CANCELADO.value:
+                    logger.info(
+                        "🛑 Procesamiento detenido para proceso %s: estado CANCELADO detectado",
+                        process_id,
+                    )
+                    # No sobreescribir el estado en el bloque final
+                    return
                 try:
                     # Marcar registro como PROCESANDO
                     self.record_repo.update_record(
@@ -240,8 +283,15 @@ class BatchProcessorService:
             self._update_process_counters(process_id)
             
             # Obtener estado final del proceso
-            final_process = self.process_repo.get_process(process_id)
-            if final_process:
+                final_process = self.process_repo.get_process(process_id)
+                if final_process:
+                    # Si el usuario canceló el proceso, respetar ese estado
+                    if final_process.get("status") == ProcessStatus.CANCELADO.value:
+                        logger.info(
+                            "🛑 Proceso %s ya estaba en estado CANCELADO al finalizar el procesamiento parcial",
+                            process_id,
+                        )
+                        return
                 final_error_count = final_process.get('errorRecords', 0)
                 final_processed_count = final_process.get('processedRecords', 0)
                 

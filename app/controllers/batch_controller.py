@@ -78,6 +78,45 @@ async def start_process(
         )
 
 
+@router.post("/{process_id}/cancel", response_model=ProcessResponse)
+async def cancel_process(process_id: str):
+    """
+    Cancela un proceso masivo marcándolo con estado CANCELADO.
+    
+    El procesamiento en segundo plano dejará de avanzar en cuanto detecte
+    el nuevo estado.
+    """
+    try:
+        logger.info(f"🛑 Solicitando cancelación para proceso: {process_id}")
+        process = batch_processor.cancel_process(process_id)
+        
+        return ProcessResponse(
+            id=process['id'],
+            type=process['type'],
+            fileName=process['fileName'],
+            totalRecords=process['totalRecords'],
+            processedRecords=process['processedRecords'],
+            pendingRecords=process['pendingRecords'],
+            errorRecords=process['errorRecords'],
+            status=ProcessStatus(process['status']),
+            startDate=process['startDate'],
+            endDate=process.get('endDate'),
+            zohoAccountId=process.get('zohoAccountId')
+        )
+        
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"❌ Error cancelando proceso {process_id}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error al cancelar proceso: {str(e)}"
+        )
+
+
 @router.get("/{process_id}/status", response_model=ProcessResponse)
 async def get_process_status(process_id: str):
     """

@@ -17,6 +17,7 @@ class ProcessStatus(str, Enum):
     PROCESANDO = "PROCESANDO"
     OK = "OK"
     ERROR = "ERROR"
+    CANCELADO = "CANCELADO"
 
 
 class ProcessType(str, Enum):
