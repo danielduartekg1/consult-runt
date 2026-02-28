@@ -66,34 +66,44 @@ class PortalMovilidadScraper:
             chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
             chrome_options.add_experimental_option('useAutomationExtension', False)
             
-            # Usar webdriver-manager para manejar ChromeDriver automáticamente
-            try:
-                import os
-                driver_path = ChromeDriverManager().install()
-                
-                if 'THIRD_PARTY' in driver_path or 'NOTICES' in driver_path or not os.access(driver_path, os.X_OK):
-                    driver_dir = os.path.dirname(driver_path)
-                    if os.path.exists(driver_dir):
-                        for file in os.listdir(driver_dir):
-                            file_path = os.path.join(driver_dir, file)
-                            if (file.startswith('chromedriver') or file == 'chromedriver') and os.access(file_path, os.X_OK):
-                                driver_path = file_path
-                                logger.info(f"✅ ChromeDriver encontrado: {driver_path}")
-                                break
-                
-                if not os.path.exists(driver_path) or not os.access(driver_path, os.X_OK):
-                    raise Exception(f"ChromeDriver no es ejecutable: {driver_path}")
-                
-                service = Service(driver_path)
+            import os
+            in_container = os.getenv("K_SERVICE") or os.path.exists("/.dockerenv")
+            container_chrome = "/opt/chrome/chrome"
+            container_chromedriver = "/usr/local/bin/chromedriver"
+            if in_container and os.path.isfile(container_chrome) and os.path.isfile(container_chromedriver):
+                chrome_options.binary_location = container_chrome
+                logger.info(f"ℹ️ Usando Chrome en contenedor: {container_chrome}")
+                service = Service(container_chromedriver)
                 self.driver = webdriver.Chrome(service=service, options=chrome_options)
-            except Exception as e:
-                logger.warning(f"⚠️ Error con webdriver-manager: {e}")
-                logger.info("🔄 Intentando con ChromeDriver del sistema...")
+            else:
                 try:
-                    self.driver = webdriver.Chrome(options=chrome_options)
-                except Exception as e2:
-                    logger.error(f"❌ Error con ChromeDriver del sistema: {e2}")
-                    raise
+                    driver_path = ChromeDriverManager().install()
+                    if 'THIRD_PARTY' in driver_path or 'NOTICES' in driver_path or not os.access(driver_path, os.X_OK):
+                        driver_dir = os.path.dirname(driver_path)
+                        if os.path.exists(driver_dir):
+                            for file in os.listdir(driver_dir):
+                                file_path = os.path.join(driver_dir, file)
+                                if (file.startswith('chromedriver') or file == 'chromedriver') and os.path.isfile(file_path):
+                                    try:
+                                        os.chmod(file_path, 0o755)
+                                    except OSError:
+                                        pass
+                                    if os.access(file_path, os.X_OK):
+                                        driver_path = file_path
+                                        logger.info(f"✅ ChromeDriver encontrado: {driver_path}")
+                                        break
+                    if not os.path.exists(driver_path) or not os.access(driver_path, os.X_OK):
+                        raise Exception(f"ChromeDriver no es ejecutable: {driver_path}")
+                    service = Service(driver_path)
+                    self.driver = webdriver.Chrome(service=service, options=chrome_options)
+                except Exception as e:
+                    logger.warning(f"⚠️ Error con webdriver-manager: {e}")
+                    logger.info("🔄 Intentando con ChromeDriver del sistema...")
+                    try:
+                        self.driver = webdriver.Chrome(options=chrome_options)
+                    except Exception as e2:
+                        logger.error(f"❌ Error con ChromeDriver del sistema: {e2}")
+                        raise
             
             self.driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             

@@ -45,12 +45,18 @@ RUN apt-get update && apt-get install -y \
     libtesseract-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Instalar Google Chrome (método moderno sin apt-key)
-RUN wget -q -O - https://dl-ssl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
-    && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list \
-    && apt-get update \
-    && apt-get install -y google-chrome-stable \
-    && rm -rf /var/lib/apt/lists/*
+# Chrome + ChromeDriver desde Chrome for Testing (misma versión = sin fallos de compatibilidad)
+# Actualizar CHROME_CFT_VERSION cuando haga falta: https://googlechromelabs.github.io/chrome-for-testing/
+ENV CHROME_CFT_VERSION=146.0.7680.31
+RUN wget -q "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_CFT_VERSION}/linux64/chrome-linux64.zip" -O /tmp/chrome.zip \
+    && unzip -o /tmp/chrome.zip -d /opt \
+    && mv /opt/chrome-linux64 /opt/chrome \
+    && chmod +x /opt/chrome/chrome \
+    && wget -q "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_CFT_VERSION}/linux64/chromedriver-linux64.zip" -O /tmp/chromedriver.zip \
+    && unzip -o /tmp/chromedriver.zip -d /tmp \
+    && mv /tmp/chromedriver-linux64/chromedriver /usr/local/bin/chromedriver \
+    && chmod +x /usr/local/bin/chromedriver \
+    && rm -rf /tmp/chrome.zip /tmp/chromedriver.zip /tmp/chromedriver-linux64
 
 # Crear directorio de trabajo
 WORKDIR /app
