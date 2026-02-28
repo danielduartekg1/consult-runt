@@ -63,6 +63,32 @@ class BatchProcessorService:
         logger.info("🛑 Proceso %s marcado como CANCELADO por el usuario", process_id)
         return self.process_repo.get_process(process_id)
     
+    def enqueue_process_pending_only(self, process_id: str) -> None:
+        """
+        Prepara el proceso para ejecutar solo los registros pendientes, sin resetear
+        los que ya están OK o ERROR. Actualiza contadores desde el estado real de los
+        registros y pone el proceso en PROCESANDO. Debe usarse cuando se reinicia
+        un solo registro (no cuando el usuario hace "Iniciar/Reiniciar proceso").
+        """
+        process = self.process_repo.get_process(process_id)
+        if not process:
+            raise ValueError(f"Proceso {process_id} no encontrado")
+        all_records = self.record_repo.get_records(process_id)
+        pending = sum(1 for r in all_records if r.get('status') == ProcessStatus.PENDIENTE.value)
+        ok_count = sum(1 for r in all_records if r.get('status') == ProcessStatus.OK.value)
+        err_count = sum(1 for r in all_records if r.get('status') == ProcessStatus.ERROR.value)
+        self.process_repo.update_process(process_id, {
+            'status': ProcessStatus.PROCESANDO.value,
+            'pendingRecords': pending,
+            'processedRecords': ok_count,
+            'errorRecords': err_count,
+            'endDate': None
+        })
+        logger.info(
+            f"✅ Proceso {process_id} preparado para solo pendientes: "
+            f"{pending} pendientes, {ok_count} OK, {err_count} errores (sin resetear registros)"
+        )
+    
     async def start_process(self, process_id: str) -> Dict[str, Any]:
         """
         Inicia el procesamiento de un proceso masivo.
@@ -163,13 +189,86 @@ class BatchProcessorService:
                 pass
             raise
     
+    def process_single_record_background(self, process_id: str, record_id: str):
+        """
+        Procesa un solo registro en segundo plano (cola independiente de "un registro").
+        No toca otros registros ni resetea el proceso completo.
+        
+        Args:
+            process_id: ID del proceso
+            record_id: ID del registro a procesar
+        """
+        logger.info(f"▶️ [Cola 1 registro] Iniciando procesamiento para proceso {process_id}, registro {record_id}")
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                loop.run_until_complete(self._process_single_record(process_id, record_id))
+            finally:
+                loop.close()
+        except Exception as e:
+            logger.error(f"❌ Error en procesamiento de un registro {record_id} (proceso {process_id}): {e}")
+            try:
+                self.record_repo.update_record(
+                    process_id, record_id,
+                    {'status': ProcessStatus.ERROR.value, 'errorMessage': str(e), 'processedAt': datetime.now()}
+                )
+                self._update_process_counters(process_id)
+            except Exception:
+                pass
+
+    async def _process_single_record(self, process_id: str, record_id: str):
+        """Procesa únicamente el registro indicado; no itera sobre el resto del proceso."""
+        process = self.process_repo.get_process(process_id)
+        if not process:
+            logger.error(f"❌ Proceso {process_id} no encontrado")
+            return
+        record = self.record_repo.get_record(process_id, record_id)
+        if not record:
+            logger.error(f"❌ Registro {record_id} no encontrado")
+            return
+        if record.get('status') != ProcessStatus.PENDIENTE.value:
+            logger.info(f"ℹ️ Registro {record_id} no está PENDIENTE (estado: {record.get('status')}), se omite")
+            return
+
+        process_type = process.get('type')
+        self.record_repo.update_record(process_id, record_id, {'status': ProcessStatus.PROCESANDO.value})
+
+        try:
+            if process_type == ProcessType.RUNT.value:
+                success = await self._process_runt_record(process_id, record)
+            elif process_type == ProcessType.COMPARENDOS.value:
+                success = await self._process_comparendo_record(process_id, record)
+            else:
+                raise ValueError(f"Tipo de proceso desconocido: {process_type}")
+            logger.info(f"  ✅ [1 registro] Registro {record_id}: {'OK' if success else 'ERROR'}")
+        except Exception as e:
+            logger.error(f"  ❌ [1 registro] Registro {record_id}: {e}")
+            self.record_repo.update_record(
+                process_id, record_id,
+                {'status': ProcessStatus.ERROR.value, 'errorMessage': str(e), 'processedAt': datetime.now()}
+            )
+
+        self._update_process_counters(process_id)
+        final = self.process_repo.get_process(process_id)
+        if final and final.get("status") == ProcessStatus.CANCELADO.value:
+            return
+        pending = final.get('pendingRecords', 0) if final else 0
+        if pending == 0:
+            err_count = final.get('errorRecords', 0) if final else 0
+            ok_count = final.get('processedRecords', 0) if final else 0
+            final_status = ProcessStatus.ERROR.value if (err_count > 0 and ok_count == 0) else ProcessStatus.OK.value
+            self.process_repo.update_process(process_id, {'status': final_status, 'endDate': datetime.now()})
+            logger.info(f"✅ [1 registro] Proceso {process_id} actualizado: {final_status} (sin más pendientes)")
+
     def process_records_background(self, process_id: str):
         """
-        Procesa registros en segundo plano (función síncrona para BackgroundTasks).
+        Procesa todos los registros pendientes del proceso en segundo plano (cola de proceso completo).
         
         Args:
             process_id: ID del proceso
         """
+        logger.info(f"▶️ [Cola proceso] Iniciando procesamiento en segundo plano para proceso {process_id}")
         try:
             # Crear un nuevo event loop para ejecutar la función asíncrona
             # Esto es necesario porque BackgroundTasks ejecuta funciones síncronas
@@ -218,13 +317,16 @@ class BatchProcessorService:
                 })
                 return
             
-            logger.info(f"🔄 Procesando {len(records)} registros para proceso {process_id}")
-            
+            total = len(records)
+            logger.info(f"🔄 Proceso {process_id}: bucle de {total} registro(s) pendiente(s)")
             processed_count = 0
             error_count = 0
             
             # Procesar registro por registro
             for index, record in enumerate(records, 1):
+                record_id = record.get('id', '?')
+                row = record.get('row', '?')
+                logger.info(f"  📌 Registro {index}/{total} (id={record_id}, fila={row}): iniciando")
                 # Comprobar si el proceso fue cancelado por el usuario
                 current = self.process_repo.get_process(process_id)
                 if current and current.get("status") == ProcessStatus.CANCELADO.value:
@@ -252,19 +354,21 @@ class BatchProcessorService:
                     
                     if success:
                         processed_count += 1
+                        logger.info(f"  ✅ Registro {index}/{total}: OK")
                     else:
                         error_count += 1
+                        logger.info(f"  ⚠️ Registro {index}/{total}: fallo (sin éxito)")
                     
                     # Actualizar contadores del proceso periódicamente (cada 10 registros o al final)
                     if (processed_count + error_count) % 10 == 0:
                         self._update_process_counters(process_id)
                         logger.info(
                             f"📊 Proceso {process_id}: "
-                            f"{processed_count + error_count}/{len(records)} registros procesados"
+                            f"{processed_count + error_count}/{total} registros procesados"
                         )
                     
                 except Exception as e:
-                    logger.error(f"❌ Error procesando registro {record.get('id')} (fila {record.get('row')}): {e}")
+                    logger.error(f"  ❌ Registro {index}/{total} (id={record.get('id')}, fila={record.get('row')}): ERROR - {e}")
                     error_count += 1
                     try:
                         self.record_repo.update_record(

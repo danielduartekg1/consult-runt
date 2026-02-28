@@ -37,6 +37,7 @@ async def start_process(
     
     - **process_id**: ID del proceso a procesar
     """
+    logger.info(f"📥 POST /api/v1/processes/{process_id}/start recibido")
     try:
         logger.info(f"🚀 Iniciando procesamiento para proceso: {process_id}")
         
@@ -278,6 +279,7 @@ async def restart_record(
     - **process_id**: ID del proceso
     - **record_id**: ID del registro
     """
+    logger.info(f"📥 POST reinicio de registro recibido: proceso={process_id}, registro={record_id}")
     try:
         # Verificar que el proceso existe
         process = process_service.get_process(process_id)
@@ -299,11 +301,15 @@ async def restart_record(
                 'processedAt': None
             }
         )
+        logger.info(f"✅ Registro {record_id} reseteado a PENDIENTE (proceso {process_id})")
         
-        # Si el proceso está en OK o ERROR, iniciarlo automáticamente en background
-        if process.get('status') in [ProcessStatus.OK.value, ProcessStatus.ERROR.value]:
-            # Iniciar el proceso para que procese el registro pendiente
-            background_tasks.add_task(batch_processor.start_process, process_id)
+        # Flujo independiente: cola de 1 registro (no usa la cola de proceso completo)
+        if process.get('status') in [ProcessStatus.OK.value, ProcessStatus.ERROR.value, ProcessStatus.CANCELADO.value, ProcessStatus.PENDIENTE.value]:
+            logger.info(f"🔄 Encolando solo el registro {record_id} (cola 1 registro)")
+            batch_processor.enqueue_process_pending_only(process_id)
+            background_tasks.add_task(batch_processor.process_single_record_background, process_id, record_id)
+        else:
+            logger.info(f"ℹ️ Proceso {process_id} en estado {process.get('status')}; no se encola ejecución (ya en curso)")
         
         return {
             "success": True,
