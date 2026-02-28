@@ -41,36 +41,36 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Arranca el worker y el relay de eventos WebSocket."""
-    from app.worker import start_scraper_worker, get_event_queue
+    """
+    Arranca solo el relay de eventos WebSocket (no el worker).
+    El worker se inicia en el primer POST /start o POST .../restart (lazy)
+    para que Cloud Run marque la revisión como ready antes y no falle por timeout.
+    """
+    from app.worker import get_event_queue
     from app.websocket.connection_manager import ws_manager
     from app.websocket.event_relay import run_event_relay_thread
 
-    start_scraper_worker()
-    event_queue = get_event_queue()
     loop = asyncio.get_running_loop()
     pending_queue = asyncio.Queue()
+    relay_thread = threading.Thread(
+        target=run_event_relay_thread,
+        args=(get_event_queue, loop, pending_queue),
+        daemon=True,
+    )
+    relay_thread.start()
+    logger.info("Event relay thread started (worker will start on first use)")
 
-    if event_queue is not None:
-        relay_thread = threading.Thread(
-            target=run_event_relay_thread,
-            args=(event_queue, loop, pending_queue),
-            daemon=True,
-        )
-        relay_thread.start()
-        logger.info("Event relay thread started")
+    async def consume_pending_and_broadcast():
+        while True:
+            try:
+                process_id, payload = await pending_queue.get()
+                await ws_manager.broadcast(process_id, payload)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.exception("Error en broadcast WebSocket: %s", e)
 
-        async def consume_pending_and_broadcast():
-            while True:
-                try:
-                    process_id, payload = await pending_queue.get()
-                    await ws_manager.broadcast(process_id, payload)
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.exception("Error en broadcast WebSocket: %s", e)
-
-        asyncio.create_task(consume_pending_and_broadcast())
+    asyncio.create_task(consume_pending_and_broadcast())
     yield
 
 

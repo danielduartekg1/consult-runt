@@ -3,25 +3,31 @@
 """
 Thread que lee eventos del worker (event_queue) y los pone en una cola asyncio
 para que el loop principal haga broadcast por WebSocket.
+Acepta un getter de event_queue para arranque lazy del worker (event_queue puede ser None al inicio).
 """
 
 import logging
-from typing import Any, Optional
+import time
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
 
-def run_event_relay_thread(event_queue, loop, pending_queue) -> None:
+def run_event_relay_thread(get_event_queue: Callable[[], Any], loop, pending_queue) -> None:
     """
-    Bucle que corre en un hilo: lee de event_queue (worker), obtiene datos de Firestore
-    y pone (process_id, payload) en pending_queue vía call_soon_threadsafe.
-    El loop principal consume pending_queue y hace broadcast.
+    Bucle que corre en un hilo: espera a que event_queue exista (worker arranque lazy),
+    luego lee de event_queue, obtiene datos de Firestore y pone (process_id, payload)
+    en pending_queue. El loop principal consume pending_queue y hace broadcast.
     """
     from app.repositories import ProcessRepository, RecordRepository
     process_repo = ProcessRepository()
     record_repo = RecordRepository()
     while True:
         try:
+            event_queue = get_event_queue()
+            if event_queue is None:
+                time.sleep(1)
+                continue
             ev = event_queue.get()
             if ev is None:
                 break

@@ -2,12 +2,11 @@
 # -*- coding: utf-8 -*-
 """
 Worker en proceso hijo para scraping en segundo plano (Chrome en main thread, estable en Cloud Run).
+El worker se inicia en el primer uso (lazy) para que Cloud Run marque la revisión como ready antes.
 """
 
 import logging
 import multiprocessing
-
-from app.worker.scraper_worker import run_worker_loop
 
 logger = logging.getLogger(__name__)
 
@@ -17,10 +16,11 @@ _worker_process = None
 
 
 def start_scraper_worker() -> None:
-    """Inicia el proceso worker que ejecuta el scraping en su main thread (estable en Cloud Run)."""
+    """Inicia el proceso worker (lazy: solo al primer uso, para no retrasar el readiness en Cloud Run)."""
     global _task_queue, _event_queue, _worker_process
     if _worker_process is not None:
         return
+    from app.worker.scraper_worker import run_worker_loop
     _task_queue = multiprocessing.Queue()
     _event_queue = multiprocessing.Queue()
     _worker_process = multiprocessing.Process(target=run_worker_loop, args=(_task_queue, _event_queue), daemon=True)
