@@ -134,7 +134,7 @@ class RecordRepository:
             prepared_updates = prepare_document_for_firestore(updates)
             
             doc_ref.update(prepared_updates)
-            logger.debug(f"✅ Registro actualizado: {record_id}")
+            logger.info(f"✅ Registro actualizado en Firestore: proceso={process_id} registro={record_id} campos={list(prepared_updates.keys())}")
             return True
             
         except Exception as e:

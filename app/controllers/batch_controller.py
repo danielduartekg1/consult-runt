@@ -4,7 +4,7 @@
 Controlador para endpoints de procesamiento batch
 """
 
-from fastapi import APIRouter, HTTPException, Query, BackgroundTasks, Body, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, BackgroundTasks, Body, WebSocket, WebSocketDisconnect  # Body para PUT body
 from fastapi.responses import JSONResponse
 from typing import Optional, List, Dict, Any
 import logging
@@ -237,16 +237,18 @@ async def get_process_records(
 async def update_record(
     process_id: str,
     record_id: str,
-    updates: Dict[str, Any]
+    updates: Dict[str, Any] = Body(..., description="Campos a actualizar: placa, nit, municipalidad")
 ):
     """
-    Actualiza un registro individual de un proceso.
+    Actualiza un registro individual de un proceso (persiste en Firestore).
     
     - **process_id**: ID del proceso
     - **record_id**: ID del registro
-    - **updates**: Campos a actualizar (placa, nit, etc.)
+    - **updates**: Body JSON con campos a actualizar (placa, nit, municipalidad)
     """
     try:
+        if not updates:
+            raise HTTPException(status_code=400, detail="El body no puede estar vacío")
         # Verificar que el proceso existe
         process = process_service.get_process(process_id)
         if not process:
@@ -258,16 +260,16 @@ async def update_record(
             raise HTTPException(status_code=404, detail="Registro no encontrado")
         
         # Normalizar NIT si está presente
-        if 'nit' in updates and updates['nit']:
-            # Remover caracteres no numéricos del NIT
+        if 'nit' in updates and updates['nit'] is not None:
             updates['nit'] = ''.join(filter(str.isdigit, str(updates['nit'])))
         
         # Normalizar placa si está presente
         if 'placa' in updates and updates['placa']:
             updates['placa'] = str(updates['placa']).upper().strip()
         
-        # Actualizar el registro
+        # Persistir en Firestore
         record_repo.update_record(process_id, record_id, updates)
+        logger.info("✅ Registro actualizado en Firestore: proceso=%s registro=%s campos=%s", process_id, record_id, list(updates.keys()))
         
         # Obtener el registro actualizado
         updated_record = record_repo.get_record(process_id, record_id)
