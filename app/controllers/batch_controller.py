@@ -4,7 +4,7 @@
 Controlador para endpoints de procesamiento batch
 """
 
-from fastapi import APIRouter, HTTPException, Query, BackgroundTasks, Body
+from fastapi import APIRouter, HTTPException, Query, BackgroundTasks, Body, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from typing import Optional, List, Dict, Any
 import logging
@@ -44,13 +44,16 @@ async def start_process(
         # Validar y preparar el proceso
         process = await batch_processor.start_process(process_id)
         
-        # Agregar tarea en segundo plano para procesar los registros
-        background_tasks.add_task(
-            batch_processor.process_records_background,
-            process_id
-        )
-        
-        logger.info(f"✅ Procesamiento iniciado en segundo plano para proceso: {process_id}")
+        # Encolar en worker (Chrome en main thread) o fallback a BackgroundTasks
+        from app.worker import enqueue_full_process
+        if enqueue_full_process(process_id):
+            logger.info(f"✅ Procesamiento encolado en worker para proceso: {process_id}")
+        else:
+            background_tasks.add_task(
+                batch_processor.process_records_background,
+                process_id
+            )
+            logger.info(f"✅ Procesamiento iniciado en segundo plano (fallback) para proceso: {process_id}")
         
         return ProcessResponse(
             id=process['id'],
@@ -117,6 +120,23 @@ async def cancel_process(process_id: str):
             status_code=500,
             detail=f"Error al cancelar proceso: {str(e)}"
         )
+
+
+@router.websocket("/{process_id}/ws")
+async def process_websocket(websocket: WebSocket, process_id: str):
+    """
+    WebSocket para recibir actualizaciones en tiempo real del proceso y sus registros.
+    Conectar cuando se está viendo un proceso en curso; evita polling.
+    """
+    from app.websocket.connection_manager import ws_manager
+    await ws_manager.connect(process_id, websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ws_manager.disconnect(process_id, websocket)
 
 
 @router.get("/{process_id}/status", response_model=ProcessResponse)
@@ -303,11 +323,15 @@ async def restart_record(
         )
         logger.info(f"✅ Registro {record_id} reseteado a PENDIENTE (proceso {process_id})")
         
-        # Flujo independiente: cola de 1 registro (no usa la cola de proceso completo)
+        # Flujo independiente: cola de 1 registro (worker o fallback BackgroundTasks)
         if process.get('status') in [ProcessStatus.OK.value, ProcessStatus.ERROR.value, ProcessStatus.CANCELADO.value, ProcessStatus.PENDIENTE.value]:
-            logger.info(f"🔄 Encolando solo el registro {record_id} (cola 1 registro)")
             batch_processor.enqueue_process_pending_only(process_id)
-            background_tasks.add_task(batch_processor.process_single_record_background, process_id, record_id)
+            from app.worker import enqueue_single_record
+            if enqueue_single_record(process_id, record_id):
+                logger.info(f"🔄 Registro {record_id} encolado en worker (proceso {process_id})")
+            else:
+                background_tasks.add_task(batch_processor.process_single_record_background, process_id, record_id)
+                logger.info(f"🔄 Registro {record_id} en segundo plano (fallback) para proceso {process_id}")
         else:
             logger.info(f"ℹ️ Proceso {process_id} en estado {process.get('status')}; no se encola ejecución (ya en curso)")
         

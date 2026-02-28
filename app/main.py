@@ -14,6 +14,9 @@ Fecha: Enero 2025
 from dotenv import load_dotenv
 load_dotenv()
 
+import asyncio
+import threading
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
@@ -36,11 +39,47 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Arranca el worker y el relay de eventos WebSocket."""
+    from app.worker import start_scraper_worker, get_event_queue
+    from app.websocket.connection_manager import ws_manager
+    from app.websocket.event_relay import run_event_relay_thread
+
+    start_scraper_worker()
+    event_queue = get_event_queue()
+    loop = asyncio.get_running_loop()
+    pending_queue = asyncio.Queue()
+
+    if event_queue is not None:
+        relay_thread = threading.Thread(
+            target=run_event_relay_thread,
+            args=(event_queue, loop, pending_queue),
+            daemon=True,
+        )
+        relay_thread.start()
+        logger.info("Event relay thread started")
+
+        async def consume_pending_and_broadcast():
+            while True:
+                try:
+                    process_id, payload = await pending_queue.get()
+                    await ws_manager.broadcast(process_id, payload)
+                except asyncio.CancelledError:
+                    break
+                except Exception as e:
+                    logger.exception("Error en broadcast WebSocket: %s", e)
+
+        asyncio.create_task(consume_pending_and_broadcast())
+    yield
+
+
 # Crear aplicación FastAPI
 app = FastAPI(
     title="API de Consulta de Multas y Comparendos",
     description="API para consultar multas y comparendos en diferentes portales de movilidad",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # Configurar CORS
