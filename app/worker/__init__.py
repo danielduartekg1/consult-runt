@@ -16,13 +16,20 @@ _worker_process = None
 
 
 def start_scraper_worker() -> None:
-    """Inicia el proceso worker (lazy: solo al primer uso, para no retrasar el readiness en Cloud Run)."""
+    """
+    Inicia el proceso worker (lazy: solo al primer uso).
+    Si el worker anterior terminó (p. ej. tras un reinicio de registro), arranca uno nuevo
+    con la misma cola para que el siguiente reinicio use Chrome en proceso limpio.
+    """
     global _task_queue, _event_queue, _worker_process
-    if _worker_process is not None:
+    if _worker_process is not None and _worker_process.is_alive():
         return
+    if _worker_process is not None:
+        _worker_process = None
+    if _task_queue is None:
+        _task_queue = multiprocessing.Queue()
+        _event_queue = multiprocessing.Queue()
     from app.worker.scraper_worker import run_worker_loop
-    _task_queue = multiprocessing.Queue()
-    _event_queue = multiprocessing.Queue()
     _worker_process = multiprocessing.Process(target=run_worker_loop, args=(_task_queue, _event_queue), daemon=True)
     _worker_process.start()
     logger.info("Scraper worker process started (PID=%s)", _worker_process.pid)

@@ -25,6 +25,8 @@ BATCH_SIZE = 150
 DELAY_BETWEEN_RECORDS_SECONDS = 2
 # Pausa entre lotes (antes de abrir un nuevo Chrome)
 DELAY_BETWEEN_BATCHES_SECONDS = 1
+# Pausa tras reinicio de un registro antes de aceptar otra tarea (libera puertos/DevTools para el siguiente Chrome)
+DELAY_AFTER_SINGLE_RECORD_SECONDS = 2
 
 
 def _update_process_counters_sync(process_repo: ProcessRepository, record_repo: RecordRepository, process_id: str) -> None:
@@ -464,6 +466,9 @@ def run_worker_loop(task_queue, event_queue=None) -> None:
                 process_id, record_id = task[1], task[2]
                 logger.info("[Worker] Tarea un registro: proceso=%s registro=%s", process_id, record_id)
                 process_single_record_sync(process_id, record_id, event_queue)
+                time.sleep(DELAY_AFTER_SINGLE_RECORD_SECONDS)
+                logger.info("[Worker] Reinicio completado; saliendo para que el siguiente use un proceso nuevo (Chrome limpio)")
+                break
             else:
                 logger.warning("[Worker] Tipo de tarea desconocido: %s", kind)
         except Exception as e:

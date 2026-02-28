@@ -110,6 +110,8 @@ class PortalRuntScraper:
             chrome_options.add_argument("--no-zygote")
             chrome_options.add_argument("--disable-backgrounding-occluded-windows")
             chrome_options.add_argument("--disable-renderer-backgrounding")
+            # Evitar "DevToolsActivePort file doesn't exist" en 2º+ arranque del mismo proceso
+            chrome_options.add_argument("--remote-debugging-port=0")
             
             chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
             chrome_options.add_experimental_option('useAutomationExtension', False)
@@ -120,6 +122,9 @@ class PortalRuntScraper:
             container_chromedriver = "/usr/local/bin/chromedriver"
             if in_container and os.path.isfile(container_chrome) and os.path.isfile(container_chromedriver):
                 chrome_options.binary_location = container_chrome
+                # Perfil único por sesión para no chocar con restos del arranque anterior (reinicios en el mismo worker)
+                import tempfile
+                chrome_options.add_argument("--user-data-dir=" + tempfile.mkdtemp(prefix="chrome-scraper-"))
                 logger.info(f"ℹ️ Usando Chrome en contenedor: {container_chrome}")
                 service = Service(container_chromedriver)
                 self.driver = webdriver.Chrome(service=service, options=chrome_options)
