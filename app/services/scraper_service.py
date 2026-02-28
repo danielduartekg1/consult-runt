@@ -310,3 +310,45 @@ class ScraperService:
             if scraper:
                 scraper.close()
 
+    @staticmethod
+    def ejecutar_runt_con_scraper(scraper, placa: str, nit: str) -> dict:
+        """
+        Una búsqueda RUNT usando un scraper ya creado y con driver listo.
+        Para procesamiento por lotes: crear un scraper, setup_driver una vez, llamar N veces, luego close.
+        """
+        scraper.driver.get(scraper.url)
+        scraper.wait_for_page_ready(timeout=5)
+        scraper.wait_for_angular_to_load(timeout=8)
+        if not scraper.perform_search(placa, nit):
+            raise Exception("Error en la búsqueda")
+        scraper.extract_vehiculo_data()
+        return {
+            'fecha_extraccion': datetime.now().isoformat(),
+            'portal': 'RUNT - Portal Público',
+            'placa_consultada': placa,
+            'nit_consultado': nit,
+            'datos_vehiculo': scraper.vehiculo_data,
+            'exito': True
+        }
+
+    @staticmethod
+    def ejecutar_simit_con_scraper(scraper, placa: str) -> dict:
+        """
+        Una búsqueda SIMIT usando un scraper ya creado y con driver listo.
+        Para procesamiento por lotes (comparendos).
+        """
+        scraper.driver.get(scraper.url)
+        scraper.wait_for_page_ready(timeout=5)
+        scraper.wait_for_angular_to_load(timeout=8)
+        if not scraper.perform_search(placa):
+            raise Exception("Error en la búsqueda")
+        scraper.extract_multas_data()
+        return {
+            'fecha_extraccion': datetime.now().isoformat(),
+            'portal': 'SIMIT - Federación Colombiana de Municipios',
+            'identificacion_consultada': placa,
+            'total_registros': len(scraper.multas_data),
+            'registros': scraper.multas_data,
+            'exito': True
+        }
+

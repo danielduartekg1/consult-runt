@@ -231,17 +231,18 @@ class RecordRepository:
             logger.error(f"❌ Error contando registros para proceso {process_id}: {e}")
             raise
     
-    def get_pending_records(self, process_id: str) -> List[Dict[str, Any]]:
+    def get_pending_records(self, process_id: str, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """
-        Obtiene todos los registros pendientes de un proceso.
+        Obtiene registros pendientes de un proceso.
         
         Args:
             process_id: ID del proceso padre
+            limit: Límite de resultados (None = todos). Útil para procesar por lotes.
             
         Returns:
             Lista de registros pendientes
         """
-        return self.get_records(process_id, status=ProcessStatus.PENDIENTE)
+        return self.get_records(process_id, status=ProcessStatus.PENDIENTE, limit=limit)
 
     def list_runt_records(
         self,
